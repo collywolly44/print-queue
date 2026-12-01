@@ -6146,6 +6146,7 @@ render(0);
 
       <div class="sx">
         <div class="sx-kpis" id="sx-kpis"></div>
+        <div id="pc-card" class="pc-wrap" hidden></div>
         <div class="sx-row sx-row-2">
           <div class="sx-card">
             <div class="sx-head"><span>Printed per day</span><span class="sx-note" id="sx-daily-note">last 14 days · units marked Done</span></div>
@@ -6412,11 +6413,12 @@ render(0);
       <div class="page-header">
         <div>
           <h1 class="page-title">History</h1>
-          <div class="page-sub">Every change to inventory — prints, shipments, edits, adjustments, recounts. Newest first.</div>
+          <div class="page-sub">Prints, edits, adjustments and recounts — up to the last 3 months. Newest first.</div>
         </div>
       </div>
       <div class="ledger-controls">
         <input type="text" id="ledger-search" class="search" placeholder="Search a part name to see every change to its count…" autocomplete="off">
+        <div class="ledger-range" id="ledger-range"><button class="filter-chip" data-ledger-days="7">7 days</button><button class="filter-chip" data-ledger-days="30">30 days</button><button class="filter-chip" data-ledger-days="92">3 months</button></div>
       </div>
       <div id="ledger-summary" class="ledger-summary hidden"></div>
       <div class="dash-panel" style="padding:0;overflow:hidden;margin-top:10px;">
@@ -6935,7 +6937,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 182;
+const APP_BUILD = 183;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -7586,8 +7588,8 @@ function logInventoryChange(partName, before, after, reason) {
   // Cap at 8000 entries to keep storage bounded. Higher than before because
   // this log now captures prints and CSV ship-subtractions too, not just
   // manual edits — the user relies on it as a full per-part audit trail.
-  if (state.inventoryHistory.length > 8000) {
-    state.inventoryHistory = state.inventoryHistory.slice(-8000);
+  if (state.inventoryHistory.length > 25000) {   // v1.183: ~3 months of History
+    state.inventoryHistory = state.inventoryHistory.slice(-25000);
   }
   // Refresh the history viewer if its DOM exists (cheap — just re-renders the
   // top-of-page card on the Inventory view).
@@ -7713,11 +7715,13 @@ function save() {
   // far less cloud download bandwidth.
   const _trim = (arr, keep) => (Array.isArray(arr) && arr.length > keep) ? arr.slice(-keep) : arr;
   const _gi = _isGridironUser();   // v1.95: gridiron phones don't show History/Stats — keep only a few
-  state.completedOrders  = _trim(state.completedOrders, _gi ? 50 : 500);
-  state.inventoryHistory = _trim(state.inventoryHistory, _gi ? 50 : 800);
+  // v1.183: History keeps ~3 months. The full list stays in memory (the cloud copy is trimmed by AGE once a day);
+  // only this device's saved copy stays small, so local storage can never fill up again.
+  state.completedOrders  = _trim(state.completedOrders, _gi ? 50 : 8000);
+  state.inventoryHistory = _trim(state.inventoryHistory, _gi ? 50 : 25000);
   state.shippedHistory   = _trim(state.shippedHistory, _gi ? 20 : 300);
-  blob.completedOrders   = state.completedOrders;
-  blob.inventoryHistory  = state.inventoryHistory;
+  blob.completedOrders   = _trim(state.completedOrders, _gi ? 50 : 500);
+  blob.inventoryHistory  = _trim(state.inventoryHistory, _gi ? 50 : 800);
   blob.shippedHistory    = state.shippedHistory;
   try {
     writeLocal();   // v1.106: quota is handled inside (compressed copy), never throws for it
@@ -13859,8 +13863,8 @@ function renderHistoryLedger() {
     // can still be traced back beyond 7 days.
     entries = entries.filter(e => (e.partName || '').toLowerCase().includes(q));
   } else {
-    // Default view: last 7 days only.
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    // Default view: last 7 days — v1.183: or 30 days / 3 months (remembered on this device)
+    const cutoff = Date.now() - _ledgerDays() * 24 * 60 * 60 * 1000;
     entries = entries.filter(e => { const t = new Date(e.at).getTime(); return isNaN(t) || t >= cutoff; });
   }
 
@@ -13903,7 +13907,7 @@ function renderHistoryLedger() {
   }
 
   // When searching a specific part, show its whole timeline; otherwise cap.
-  const cap = q ? 3000 : 400;
+  const cap = (q ? 3000 : 400) + _ledgerMore;
   const visible = entries.slice(0, cap);
   let html = `
     <div class="inv-hist-row header">
@@ -13935,10 +13939,19 @@ function renderHistoryLedger() {
       </div>`;
   }
   if (entries.length > cap) {
-    html += `<div class="empty-sub" style="padding:14px;text-align:center;">…and ${entries.length - cap} more. Narrow with search to see a specific part's full timeline.</div>`;
+    html += `<div class="empty-sub" style="padding:14px;text-align:center;">…and ${entries.length - cap} more. <button class="filter-chip" id="ledger-more" style="margin-left:8px">Show more</button></div>`;
   }
   container.innerHTML = html;
+  const more = document.getElementById('ledger-more'); if (more) more.onclick = () => { _ledgerMore += 1000; renderHistoryLedger(); };
+  document.querySelectorAll('[data-ledger-days]').forEach(b => b.classList.toggle('active', Number(b.dataset.ledgerDays) === _ledgerDays()));
 }
+let _ledgerMore = 0;
+function _ledgerDays() { try { const v = Number(localStorage.getItem('pq_ledger_days')); return [7, 30, 92].includes(v) ? v : 7; } catch { return 7; } }
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-ledger-days]'); if (!b) return;
+  try { localStorage.setItem('pq_ledger_days', b.dataset.ledgerDays); } catch {}
+  _ledgerMore = 0; renderHistoryLedger();
+});
 
 (function wireHistoryTabs() {
   document.querySelectorAll('.hist-tab').forEach(tab => {
@@ -13952,7 +13965,7 @@ function renderHistoryLedger() {
     });
   });
   const search = document.getElementById('ledger-search');
-  if (search) search.addEventListener('input', () => renderHistoryLedger());
+  if (search) search.addEventListener('input', () => { _ledgerMore = 0; renderHistoryLedger(); });
 })();
 
 
@@ -15385,7 +15398,9 @@ const PN = {
       const st = resolved ? { k: 'resolved', label: '✓ Resolved', at: n.resolvedAt, verb: 'resolved' }
         : n.placedAt ? { k: 'queued', label: 'In ' + (qn[n.placedQueue] || 'the queue'), at: n.placedAt, verb: 'placed' }
         : { k: 'waiting', label: 'Waiting', at: '', verb: '' };
-      const meta = 'Sent ' + (earlier ? dayOf(n.addedAt) + ' ' : '') + tm(n.addedAt) + (st.at ? ' · ' + st.verb + ' ' + tm(st.at) : '');
+      // v1.183: always show the date it was sent (and the date of the next step when it's a different day)
+      const sameDay = (x, y) => new Date(x).toDateString() === new Date(y).toDateString();
+      const meta = 'Sent ' + dayOf(n.addedAt) + ', ' + tm(n.addedAt) + (st.at ? ' · ' + st.verb + ' ' + (sameDay(st.at, n.addedAt) ? '' : dayOf(st.at) + ', ') + tm(st.at) : '');
       const em = !resolved && !!n.emph;
       return `<div class="part-needed-sent-item ${resolved ? 'resolved' : ''} ${em ? 'emph' : ''}" data-need-id="${escapeAttr(n.id)}">
         <div class="pn-sent-g"><div class="pn-sent-name">${escapeHtml(n.partName)}</div><div class="pn-sent-sub">${meta}${em ? ' · <span class="emph-lbl">★ Needed first</span>' : ''}</div></div>
@@ -15465,6 +15480,7 @@ function logNeedClosed(n, how) {
   const cut = Date.now() - 8 * 864e5;
   for (const k of Object.keys(state.needLog)) { const e = state.needLog[k]; if (!e || (Date.parse(e.closedAt) || 0) < cut) delete state.needLog[k]; }
 }
+const pnhDay = s => new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });   // v1.183
 const PNH = {
   q: '',
   isOpen() { const el = document.getElementById('pnh'); return !!(el && el.classList.contains('show')); },
@@ -15527,7 +15543,7 @@ const PNH = {
     for (const i of items) {
       const dl = i.addedAt ? dayLabel(i.addedAt) : 'Earlier';
       if (dl !== last) { last = dl; html += `<div class="pnh-day">${escapeHtml(dl)}</div>`; }
-      html += `<div class="pnh-row"><div class="pnh-g"><div class="pnh-name">${escapeHtml(i.name)}</div><div class="pnh-meta">Sent ${i.addedAt ? tm(i.addedAt) : ''}${i.st.at && i.st.k !== 'waiting' ? ` · ${i.st.k === 'queued' ? 'placed' : i.st.k} ${tm(i.st.at)}` : ''}</div></div><span class="pnh-st ${i.st.k}">${escapeHtml(i.st.label)}</span></div>`;
+      html += `<div class="pnh-row"><div class="pnh-g"><div class="pnh-name">${escapeHtml(i.name)}</div><div class="pnh-meta">Sent ${i.addedAt ? pnhDay(i.addedAt) + ', ' + tm(i.addedAt) : ''}${i.st.at && i.st.k !== 'waiting' ? ` · ${i.st.k === 'queued' ? 'placed' : i.st.k} ${i.addedAt && new Date(i.st.at).toDateString() !== new Date(i.addedAt).toDateString() ? pnhDay(i.st.at) + ', ' : ''}${tm(i.st.at)}` : ''}</div></div><span class="pnh-st ${i.st.k}">${escapeHtml(i.st.label)}</span></div>`;
     }
     list.innerHTML = html;
   },
@@ -16938,7 +16954,9 @@ function _sameStock(a, b) {
 //   - history logs beyond a generous size (oldest first)
 // Runs on at most one device per day (collin, desktop), never in save().
 const HOUSEKEEP_KEY = 'pq_housekeep_at';
-const HK_LOG_CAPS = { completed: 1000, invHistory: 2500, shipped: 600 };
+const HK_LOG_CAPS = { completed: 6000, invHistory: 20000, shipped: 600 };   // v1.183: safety caps — History is kept by AGE (below)
+const HK_KEEP_DAYS = { completed: 95, invHistory: 95 };   // ~3 months of prints / manual changes / priority prints
+const HK_SHIP_KEEP_DAYS = 14;   // shipping subtractions (never shown in History) only need to cover the last imports
 async function _housekeepCloud() {
   if (!_fbReady || !_fbUser || !_syncReadyV2 || _staleBuild) return;
   const who = (_fbUser && _fbUser.email) ? displayName(_fbUser.email).toLowerCase() : '';
@@ -17048,10 +17066,20 @@ async function _housekeepCloud() {
     const s = await window._fb.get(_node(node));
     if (!s || !s.exists()) continue;
     const v = s.val();
-    const keys = Object.keys(v);
-    if (keys.length <= cap) continue;
-    keys.sort((a, b) => String((v[a] && v[a].at) || '').localeCompare(String((v[b] && v[b].at) || '')));
-    const drop = keys.slice(0, keys.length - cap);
+    let keys = Object.keys(v);
+    const dropSet = new Set();
+    if (HK_KEEP_DAYS[node]) {   // v1.183: by age
+      const cut = new Date(Date.now() - HK_KEEP_DAYS[node] * 864e5).toISOString(), shipCut = new Date(Date.now() - HK_SHIP_KEEP_DAYS * 864e5).toISOString();
+      const SHIPR = new Set(['csv-ship', 'csv-ship-short', 'custom-order-fulfilled']);
+      for (const k of keys) { const e = v[k] || {}, at = String(e.at || ''); if (at && (at < cut || (node === 'invHistory' && SHIPR.has(e.reason) && at < shipCut))) dropSet.add(k); }
+      keys = keys.filter(k => !dropSet.has(k));
+    }
+    if (keys.length > cap) {
+      keys.sort((a, b) => String((v[a] && v[a].at) || '').localeCompare(String((v[b] && v[b].at) || '')));
+      for (const k of keys.slice(0, keys.length - cap)) dropSet.add(k);
+    }
+    if (!dropSet.size) continue;
+    const drop = [...dropSet];
     for (let i = 0; i < drop.length; i += 300) {
       const chunk = {}; for (const k of drop.slice(i, i + 300)) chunk[k] = null;
       await window._fb.dbMod.update(_node(node), chunk);
@@ -19395,7 +19423,7 @@ function finishDrag(drop) {
     try { localStorage.removeItem(CACHE_KEY); } catch {}   // old copy shared by every account on the device
     const canon = p => ({ rank: (p.rank === undefined || p.rank === null || p.rank === '') ? null : Number(p.rank), id: p.id, title: String(p.title || ''), notes: String(p.notes || ''), color: p.color || PALETTE[0], list: p.list || '',
       spans: (p.spans || []).filter(x => x && x.s && x.e).map(x => ({ id: String(x.id), s: x.s, e: x.e })), by: p.by || '',
-      done: !!p.done, doneAt: p.doneAt || '', doneBy: p.doneBy || '', ord: Number(p.ord) || 0, photos: Number(p.photos) || 0, sentAt: p.sentAt || '', trashed: p.trashed || '', trashedBy: p.trashed ? (p.trashedBy || '') : '', big: !!p.big, fri: !!p.fri && !p.big, eta: p.eta || '', posted: p.posted || '', qo: (typeof p.qo === 'number' && isFinite(p.qo)) ? p.qo : null, vids: normVids(p.vids), mUpd: (p.mUpd && p.mUpd.at) ? { at: String(p.mUpd.at), w: String(p.mUpd.w || '') } : null, qPh: p.qPh || '', model: (p.model && Number(p.model.c)) ? { n: String(p.model.n || ''), s: Number(p.model.s) || 0, k: p.model.k === 'obj' ? 'obj' : 'stl', c: Number(p.model.c), z: !!p.model.z, at: p.model.at || '' } : null, mdlGone: (p.mdlGone && p.mdlGone.at) ? { n: String(p.mdlGone.n || ''), at: p.mdlGone.at, by: p.mdlGone.by || '' } : null });
+      done: !!p.done, doneAt: p.doneAt || '', doneBy: p.doneBy || '', ord: Number(p.ord) || 0, photos: Number(p.photos) || 0, sentAt: p.sentAt || '', mHide: !!p.mHide, trashed: p.trashed || '', trashedBy: p.trashed ? (p.trashedBy || '') : '', big: !!p.big, fri: !!p.fri && !p.big, eta: p.eta || '', posted: p.posted || '', qo: (typeof p.qo === 'number' && isFinite(p.qo)) ? p.qo : null, vids: normVids(p.vids), mUpd: (p.mUpd && p.mUpd.at) ? { at: String(p.mUpd.at), w: String(p.mUpd.w || '') } : null, qPh: p.qPh || '', model: (p.model && Number(p.model.c)) ? { n: String(p.model.n || ''), s: Number(p.model.s) || 0, k: p.model.k === 'obj' ? 'obj' : 'stl', c: Number(p.model.c), z: !!p.model.z, at: p.model.at || '' } : null, mdlGone: (p.mdlGone && p.mdlGone.at) ? { n: String(p.mdlGone.n || ''), at: p.mdlGone.at, by: p.mdlGone.by || '' } : null });
     function normVids(a) {
       const L = (Array.isArray(a) ? a : (a && typeof a === 'object') ? Object.keys(a).sort((x, y) => x - y).map(k => a[k]) : [])
         .filter(v => v && v.id && Number(v.c)).slice(0, 3).map(v => ({ id: String(v.id), n: String(v.n || ''), s: Number(v.s) || 0, t: String(v.t || ''), c: Number(v.c), at: v.at || '' }));
@@ -19571,6 +19599,9 @@ function finishDrag(drop) {
       toast(`"${p.title}" moved to the Trash — kept ${TRASH_DAYS} days`, restore(snap));
     }
     function purgeOldTrash() {
+      let back = 0;
+      for (const p of P) if (p.done && p.trashed && p.trashedBy === 'mark') { p.trashed = ''; p.trashedBy = ''; p.mHide = true; back++; }   // v1.183
+      if (back) scheduleSave();
       const cut = Date.now() - TRASH_DAYS * 864e5;
       const old = P.filter(p => p.trashed && Date.parse(p.trashed) < cut);
       if (!old.length) return;
@@ -21246,7 +21277,7 @@ Rewrite it so it reads clearly:
         <div class="g"><div class="t">${esc(p.title)}${tagHTML(p)}${p.model ? '<span class="m3-tag">3D</span>' : ''}${vidsOf(p).length ? '<span class="v-tag">▶</span>' : ''}${updInfo(p) ? '<span class="upd-chip">📷 New photos</span>' : ''}</div><div class="who">${fromWho(p)}</div>${extra === 'post' ? '<button class="mv-post" data-post="' + p.id + '">✓ Done — it\'s on the website</button>' : extra === 'unpost' ? '<span class="stage site">✓ On the website</span>' : extra === false ? '' : `<span class="stage ${st.cls}">${esc(st.text)}</span>`}</div></div>`;
     }
     function renderSentList() {
-      const live = P.filter(p => !p.trashed);
+      const live = P.filter(p => !p.trashed && !p.mHide);   // v1.183: ideas Mark deleted after they were done stay hidden for him
       const works = live.filter(p => !p.done && p.list !== 'ideas').sort((a, b) => (stageOf(a).cls === 'design' ? 0 : 1) - (stageOf(b).cls === 'design' ? 0 : 1) || ((a.spans[0] || {}).s || '').localeCompare((b.spans[0] || {}).s || ''));
       const done = live.filter(p => p.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
       const arsenal = done.filter(p => !p.posted), site = done.filter(p => p.posted).sort((a, b) => (b.posted || '').localeCompare(a.posted || ''));
@@ -21313,7 +21344,7 @@ Rewrite it so it reads clearly:
     R.addEventListener('click', e => { const b = e.target.closest('[data-rank-filter]'); if (!b || rankDrag) return; try { localStorage.setItem(RANK_FILTER_KEY + ':' + me, b.dataset.rankFilter); } catch {} renderRank(); });
     function renderRank() {
       if (rankDrag) return;
-      const el = $('#mv-rank'), all = inList('ideas'), flt = rankFilter(), L = all.filter(p => kindIs(p, flt));
+      const el = $('#mv-rank'), all = inList('ideas').filter(p => !p.mHide), flt = rankFilter(), L = all.filter(p => kindIs(p, flt));
       $('#mv-rank-n').textContent = all.length ? '· ' + all.length : '';
       const n = { all: all.length, big: all.filter(p => p.big).length, reg: all.filter(p => !p.big && !p.fri).length, fri: all.filter(p => p.fri).length };
       $('#mv-rank-f').innerHTML = all.length ? `<div class="idea-filter">${['all', 'big', 'reg', 'fri'].map(k => `<button data-rank-filter="${k}" class="${flt === k ? 'on' : ''} f-${k}">${KIND_NAME[k]}<i>${n[k]}</i></button>`).join('')}</div>` : '';
@@ -21991,13 +22022,16 @@ Rewrite it so it reads clearly:
     // v1.182: Mark can delete an idea (always asks first). It goes to Quaid's Trash — restorable for 30 days.
     function markDelete(id) {
       const p = byId(id); if (!p) return;
-      confirmBox(`Delete "${p.title}"?`, "It's taken off the Idea board and moved to the Trash. Quaid can bring it back within 30 days; after that it's gone for good.", 'Delete idea', async () => {
+      // v1.183: a COMPLETED idea is only removed from Mark's lists — it stays in Quaid's Completed Items
+      const done = !!p.done;
+      confirmBox(`Delete "${p.title}"?`, done ? "It's removed from your lists. Quaid keeps it in his Completed Items." : "It's taken off the Idea board and moved to the Trash. Quaid can bring it back within 30 days; after that it's gone for good.", 'Delete idea', async () => {
         if (!window._fb || !_fbDb) { toast("Can't delete right now — no connection."); return; }
         const set = async (on) => {
-          const up = { [id + '/trashed']: on ? new Date().toISOString() : null, [id + '/trashedBy']: on ? me : null };
+          const up = done ? { [id + '/mHide']: on ? true : null } : { [id + '/trashed']: on ? new Date().toISOString() : null, [id + '/trashedBy']: on ? me : null };
           if (window._fb.dbMod.increment) up[id + '/rev'] = window._fb.dbMod.increment(1);
           await window._fb.dbMod.update(window._fb.ref(_fbDb, 'planner/products'), up);
-          p.trashed = on ? up[id + '/trashed'] : ''; p.trashedBy = on ? me : ''; synced[id] = key(p);
+          if (done) p.mHide = !!on; else { p.trashed = on ? up[id + '/trashed'] : ''; p.trashedBy = on ? me : ''; }
+          synced[id] = key(p);
         };
         try {
           await set(true); closeModal(); renderSender();
@@ -22323,5 +22357,410 @@ Rewrite it so it reads clearly:
   })();
 })();
 </script>
+<!-- ============== v1.183: PROFIT & COST ASSISTANT (Collin's Stats page) ============== -->
+<style>
+.ledger-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ledger-controls .search { flex: 1; min-width: 220px; }
+.ledger-range { display: flex; gap: 6px; flex-wrap: wrap; }
+.pc-wrap { margin: 14px 0; }
+.pc-card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
+.pc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.pc-title { font-family: 'Bebas Neue', sans-serif; font-size: 24px; letter-spacing: .04em; color: var(--ink); line-height: 1; }
+.pc-sub { font-size: 12.5px; color: var(--ink-faint); margin-top: 4px; max-width: 640px; line-height: 1.45; }
+.pc-kpis { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 10px; }
+.pc-kpi { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; min-width: 120px; }
+.pc-kpi b { display: block; font-family: 'JetBrains Mono', monospace; font-size: 18px; color: var(--ink); }
+.pc-kpi span { font-size: 11px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .08em; }
+.pc-kpi.good b { color: var(--green); } .pc-kpi.warn b { color: var(--amber); }
+.pc-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+.pc-bar .sp { flex: 1; }
+.pc-rates { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; }
+.pc-rates label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .07em; }
+.pc-rates input { width: 104px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: 13px 'JetBrains Mono', monospace; }
+.pc-tw { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 6px; }
+.pc-t { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 760px; }
+.pc-t th { text-align: right; font-weight: 600; color: var(--ink-faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer; user-select: none; }
+.pc-t th:first-child, .pc-t td:first-child { text-align: left; }
+.pc-t th.on { color: var(--ink); }
+.pc-t td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); font-family: 'JetBrains Mono', monospace; white-space: nowrap; color: var(--ink); }
+.pc-t td:first-child { font-family: inherit; white-space: normal; max-width: 300px; min-width: 190px; }
+.pc-t td small { display: block; color: var(--ink-faint); font-size: 10.5px; font-family: 'JetBrains Mono', monospace; margin-top: 2px; }
+.pc-t .neg { color: var(--red); } .pc-t .pos { color: var(--green); } .pc-t .dim { color: var(--ink-faint); }
+.pc-tag { display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; margin-left: 6px; vertical-align: 1px; }
+.pc-tag.est { color: var(--amber); border: 1px solid color-mix(in srgb, var(--amber) 50%, transparent); }
+.pc-tag.need { color: var(--ink-faint); border: 1px solid var(--line); }
+.pc-more { text-align: center; padding: 10px; }
+.pc-chat { margin-top: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; }
+.pc-msgs { max-height: 440px; min-height: 120px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pc-m { max-width: 88%; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.5; white-space: normal; overflow-wrap: break-word; }
+.pc-m.u { align-self: flex-end; background: color-mix(in srgb, var(--accent, #f0a830) 18%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent, #f0a830) 35%, var(--line)); }
+.pc-m.a { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+.pc-m.a ul { margin: 4px 0; padding-left: 18px; }
+.pc-m.err { border-color: var(--red); color: var(--red); }
+.pc-m .pc-saved { display: block; margin-top: 6px; font-size: 11px; color: var(--green); font-family: 'JetBrains Mono', monospace; }
+.pc-in { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; }
+.pc-in textarea { flex: 1; resize: none; min-height: 42px; max-height: 160px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font: 14px Inter, system-ui, sans-serif; }
+.pc-quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 10px 10px; }
+.pc-saved-list { margin-top: 10px; font-size: 12.5px; }
+.pc-saved-list summary { cursor: pointer; color: var(--ink-dim); }
+.pc-sl { display: grid; gap: 4px; margin-top: 8px; max-height: 300px; overflow-y: auto; }
+.pc-sl div { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; }
+.pc-sl div span:first-child { font-family: Inter, system-ui, sans-serif; font-size: 12.5px; }
+.pc-sl button { background: transparent; border: 1px solid var(--line); color: var(--ink-faint); border-radius: 4px; cursor: pointer; padding: 2px 7px; }
+.pc-empty { padding: 18px; text-align: center; color: var(--ink-faint); font-size: 13px; }
+@media (max-width: 700px) { .pc-m { max-width: 96%; } .pc-rates input { width: 90px; } }
+</style>
+<script>
+(function () {
+  const COST = 'finance/costs', TOPP = 'finance/top';
+  const CHAT_KEY = 'pq_cost_chat_v1', PERIOD_KEY = 'pq_cost_period_v1';
+  const DEF_RATES = { filament_per_kg: 20, resin_per_liter: 40, machine_per_hour: 0.25, labor_per_hour: 0, packaging_per_item: 0, fee_percent: 3 };
+  const RATE_LABEL = { filament_per_kg: 'Filament $/kg', resin_per_liter: 'Resin $/L', machine_per_hour: 'Printer $/hr', labor_per_hour: 'Labor $/hr', packaging_per_item: 'Packing $/item', fee_percent: 'Card fee %' };
+  const MODEL = { model: 'claude-sonnet-5-5', thinking: { type: 'between_tools' }, effort: 'medium', max: 4096, price: { in: 2, cacheW: 2.5, cacheR: 0.1, out: 10 } };
+  const DEEP = { model: 'claude-opus-5-5', thinking: { type: 'adaptive' }, effort: 'high', max: 16000, price: { in: 4, cacheW: 5, cacheR: 0.2, out: 20 } };
+  const isCollin = () => document.body.classList.contains('is-collin');
+  const fbOk = () => typeof _fbDb !== 'undefined' && _fbDb && window._fb;
+  const ref = p => window._fb.ref(_fbDb, p);
+  const esc = s => escapeHtml(s);
+  const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
+  const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money0 = n => (n < 0 ? '−$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-US');
+  const normItem = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const pArr = v => Array.isArray(v) ? v : (v && typeof v === 'object') ? Object.keys(v).sort((a, b) => a - b).map(k => v[k]) : [];
+  const month = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; };
+
+  let C = { rates: { ...DEF_RATES }, parts: {}, notes: {} }, TOP = null, loaded = false, loading = null, loadErr = '';
+  let period = '3', sortBy = 'rev', shown = 40, busy = false, built = false, conv = [], deep = false, convStart = -1;
+  let chat = []; try { chat = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]') || []; } catch { chat = []; }
+  try { const p = localStorage.getItem(PERIOD_KEY); if (['3', '12', 'all'].includes(p)) period = p; } catch {}
+  const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.slice(-40))); } catch {} };
+
+  // ---------- data ----------
+  function normTopData(v) {
+    if (!v) return null;
+    const months = pArr(v.months).map(String);
+    const products = pArr(v.products).filter(Boolean).map(p => ({ n: String(p.n || ''), sku: String(p.sku || ''), a: pArr(p.a).map(String), r: months.map((_, i) => num(pArr(p.r)[i])), q: months.map((_, i) => num(pArr(p.q)[i])) }));
+    return months.length ? { months, products } : null;
+  }
+  async function load(force) {
+    if (!fbOk()) return;
+    if (loading && !force) return loading;
+    loading = (async () => {
+      try {
+        const [t, c] = await Promise.all([window._fb.get(ref(TOPP)), window._fb.get(ref(COST))]);
+        TOP = normTopData(t && t.val ? t.val() : null);
+        const cv = (c && c.val ? c.val() : null) || {};
+        C = { rates: { ...DEF_RATES }, parts: {}, notes: cv.notes || {} };
+        for (const k of Object.keys(DEF_RATES)) if (cv.rates && cv.rates[k] !== undefined && cv.rates[k] !== null) C.rates[k] = num(cv.rates[k]);
+        for (const v of Object.values(cv.parts || {})) if (v && v.item) C.parts[normItem(v.item)] = v;
+        loadErr = ''; loaded = true;
+      } catch (e) { console.warn('cost assistant load', e); loadErr = /permission/i.test(String(e && e.message)) ? "This account can't read the sales data." : "Couldn't load the sales data — check the connection."; loaded = true; }
+    })();
+    await loading; draw();
+  }
+  const nsku = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const CODE_RE = /\b(V00\s?\d{3}[A-Z]?|(?:GA|GS|W)\s?\d{3,5}[A-Z]?)\b/i;
+  function matchSku(p, idx) {
+    const cands = [p.sku].concat(p.a.filter(x => /^SKU /.test(x)).map(x => x.slice(4))).filter(Boolean);
+    for (const c of cands) { const k = idx.get(nsku(c)); if (k) return k; }
+    const m = CODE_RE.exec(p.n); if (m) { const k = idx.get(nsku(m[1])); if (k) return k; }
+    return null;
+  }
+  function itemCost(e) {
+    if (!e) return 0; const R = C.rates;
+    const mat = e.type === 'resin' ? (num(e.ml) / 1000) * R.resin_per_liter : (num(e.grams) / 1000) * R.filament_per_kg;
+    return mat + (num(e.print_minutes) / 60) * R.machine_per_hour + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
+  }
+  function rows() {
+    if (!TOP) return [];
+    const ms = TOP.months, n = period === 'all' ? ms.length : Math.min(ms.length, Number(period)), from = ms.length - n;
+    const idx = new Map(); for (const k of Object.keys(state.library || {})) idx.set(nsku(k), k);
+    const R = C.rates;
+    return TOP.products.map(p => {
+      let units = 0, rev = 0; for (let i = from; i < ms.length; i++) { units += p.q[i] || 0; rev += p.r[i] || 0; }
+      if (units <= 0) return null;
+      const sku = matchSku(p, idx), lib = sku ? state.library[sku] : null;
+      const prodE = C.parts[normItem(p.n)] || (sku ? C.parts[normItem(sku)] : null);
+      const parts = [];
+      let cost = 0, known = 0, total = 0, est = false, printMin = 0;
+      if (lib && Array.isArray(lib.parts) && lib.parts.length) {
+        for (const pp of lib.parts) {
+          const name = typeof pp === 'string' ? pp : pp.name; if (!name) continue;
+          const qty = typeof pp === 'string' ? 1 : Math.max(1, Math.floor(num(pp.qty) || 1));
+          const type = typeof pp === 'string' ? 'resin' : (pp.type === 'fdm' ? 'fdm' : 'resin');
+          const e = C.parts[normItem(name)]; total++;
+          if (e) { known++; cost += qty * itemCost(e); printMin += qty * num(e.print_minutes); if (e.estimated) est = true; }
+          parts.push({ name, qty, type, plate: typeof pp === 'string' ? 1 : (num(pp.yield) || 1), e });
+        }
+      }
+      let level = parts.length ? 'parts' : 'none';
+      if (prodE && (!parts.length || known < total)) { cost = itemCost(prodE); printMin = num(prodE.print_minutes); known = total = 1; est = !!prodE.estimated; level = 'product'; }
+      const price = rev / units, complete = total > 0 && known === total;
+      const unitCost = complete ? cost + num(R.packaging_per_item) : null;
+      const profitUnit = unitCost === null ? null : price * (1 - num(R.fee_percent) / 100) - unitCost;
+      return { p, sku, units, rev, price, parts, known, total, est, level, complete, partial: !complete && known > 0 ? cost : null, unitCost, profitUnit,
+        margin: profitUnit === null || !price ? null : profitUnit / price, profit: profitUnit === null ? null : profitUnit * units, printMin, perHour: profitUnit !== null && printMin > 0 ? profitUnit / (printMin / 60) : null };
+    }).filter(Boolean);
+  }
+  const periodLabel = () => { if (!TOP) return ''; const ms = TOP.months, n = period === 'all' ? ms.length : Math.min(ms.length, Number(period)); const a = ms[ms.length - n], b = ms[ms.length - 1];
+    const f = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); }; return a === b ? f(a) : `${f(a)} – ${f(b)}`; };
+
+  // ---------- drawing ----------
+  function skeleton(el) {
+    el.innerHTML = `<div class="pc-card">
+      <div class="pc-top"><div><div class="pc-title">Profit &amp; cost assistant</div>
+        <div class="pc-sub">Estimates what each product costs to make (filament or resin, print time, hands-on time) and which ones make the most money. The AI asks you what it needs and remembers your answers, so it gets better at estimating new products.</div></div>
+        <div class="pc-bar" style="margin:0"><button class="filter-chip" data-pc-period="3">3 months</button><button class="filter-chip" data-pc-period="12">12 months</button><button class="filter-chip" data-pc-period="all">All</button><button class="filter-chip" data-pc-reload title="Reload the sales data and saved costs">↻</button></div></div>
+      <div id="pc-body"></div>
+      <div class="pc-chat">
+        <div class="pc-msgs" id="pc-msgs"></div>
+        <div class="pc-quick"><button class="filter-chip" data-pc-q="What do you need from me? Start with the products that matter most.">What do you need from me?</button><button class="filter-chip" data-pc-q="Based on what you know so far, which products are the most profitable, and what direction should we push?">What should we push?</button><button class="filter-chip" data-pc-q="I want an estimate for a new product: ">Estimate a new product</button><label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-faint);margin-left:auto"><input type="checkbox" id="pc-deep"> Deeper thinking</label></div>
+        <div class="pc-in"><textarea id="pc-q" rows="1" placeholder="Answer a question, or ask anything about costs and profit…"></textarea><button class="btn btn-primary" id="pc-send">Send</button></div>
+      </div>
+    </div>`;
+    el.querySelectorAll('[data-pc-period]').forEach(b => b.onclick = () => { period = b.dataset.pcPeriod; try { localStorage.setItem(PERIOD_KEY, period); } catch {} shown = 40; draw(); });
+    el.querySelector('[data-pc-reload]').onclick = () => load(true);
+    el.querySelectorAll('[data-pc-q]').forEach(b => b.onclick = () => { const q = el.querySelector('#pc-q'); q.value = b.dataset.pcQ; if (b.dataset.pcQ.endsWith(': ')) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else send(); });
+    const q = el.querySelector('#pc-q'), grow = () => { q.style.height = 'auto'; q.style.height = Math.min(160, q.scrollHeight) + 'px'; };
+    q.addEventListener('input', grow);
+    q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    el.querySelector('#pc-send').onclick = send;
+    el.querySelector('#pc-deep').onchange = e => { deep = e.target.checked; };
+    drawChat();
+  }
+  function draw() {
+    const el = document.getElementById('pc-card'); if (!el) return;
+    if (!isCollin()) { el.hidden = true; return; }
+    el.hidden = false;
+    if (!built || !el.querySelector('#pc-body')) { skeleton(el); built = true; }
+    el.querySelectorAll('[data-pc-period]').forEach(b => b.classList.toggle('active', b.dataset.pcPeriod === period));
+    const body = el.querySelector('#pc-body');
+    if (!loaded) { body.innerHTML = '<div class="pc-empty">Loading sales data…</div>'; return; }
+    if (loadErr) { body.innerHTML = `<div class="pc-empty">${esc(loadErr)}</div>`; return; }
+    if (!TOP) { body.innerHTML = '<div class="pc-empty">No sales data yet. Upload your product sales report in <b>Product Planner → Top 50</b> — the assistant uses it for revenue per product.</div>'; return; }
+    const R = rows(), done = R.filter(r => r.complete), need = R.filter(r => !r.complete);
+    const totRev = R.reduce((t, r) => t + r.rev, 0), revKnown = done.reduce((t, r) => t + r.rev, 0), prof = done.reduce((t, r) => t + r.profit, 0);
+    const sorters = { rev: (a, b) => b.rev - a.rev, units: (a, b) => b.units - a.units, profit: (a, b) => (b.profit ?? -1e15) - (a.profit ?? -1e15), margin: (a, b) => (b.margin ?? -1e9) - (a.margin ?? -1e9), perHour: (a, b) => (b.perHour ?? -1e9) - (a.perHour ?? -1e9) };
+    R.sort(sorters[sortBy] || sorters.rev);
+    const th = (k, l) => `<th data-pc-sort="${k}" class="${sortBy === k ? 'on' : ''}">${l}${sortBy === k ? ' ▾' : ''}</th>`;
+    const row = r => {
+      const tag = r.complete ? (r.est ? '<span class="pc-tag est">estimate</span>' : '') : `<span class="pc-tag need">${r.total ? `${r.known}/${r.total} parts known` : 'needs info'}</span>`;
+      const sub = r.level === 'parts' ? r.parts.map(x => `${x.qty > 1 ? x.qty + '× ' : ''}${x.name}${x.e ? '' : ' ?'}`).join(' · ') : r.level === 'product' ? 'whole-product cost' : (r.sku ? `SKU ${r.sku} has no parts list` : 'not matched to a SKU');
+      return `<tr><td>${esc(r.p.n)}${tag}<small>${esc(sub.slice(0, 140))}</small></td>
+        <td>${r.units.toLocaleString()}</td><td>${money(r.price)}</td>
+        <td>${r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? `<span class="dim">≥ ${money(r.partial)}</span>` : '<span class="dim">—</span>'}</td>
+        <td class="${r.profitUnit === null ? 'dim' : r.profitUnit < 0 ? 'neg' : 'pos'}">${r.profitUnit !== null ? money(r.profitUnit) : '—'}</td>
+        <td class="${r.margin === null ? 'dim' : ''}">${r.margin !== null ? Math.round(r.margin * 100) + '%' : '—'}</td>
+        <td class="${r.profit === null ? 'dim' : r.profit < 0 ? 'neg' : 'pos'}">${r.profit !== null ? money0(r.profit) : '—'}</td>
+        <td class="${r.printMin ? '' : 'dim'}">${r.printMin ? (r.printMin >= 60 ? (r.printMin / 60).toFixed(1) + ' h' : Math.round(r.printMin) + ' min') : '—'}</td>
+        <td class="${r.perHour === null ? 'dim' : ''}">${r.perHour !== null ? money(r.perHour) : '—'}</td></tr>`;
+    };
+    const saved = Object.values(C.parts).sort((a, b) => String(a.item).localeCompare(String(b.item)));
+    body.innerHTML = `<div class="pc-kpis">
+        <div class="pc-kpi"><b>${money0(totRev)}</b><span>Revenue · ${esc(periodLabel())}</span></div>
+        <div class="pc-kpi good"><b>${done.length ? money0(prof) : '—'}</b><span>Est. profit (${done.length} costed)</span></div>
+        <div class="pc-kpi"><b>${totRev ? Math.round(revKnown / totRev * 100) : 0}%</b><span>of revenue costed</span></div>
+        <div class="pc-kpi warn"><b>${need.length}</b><span>products need info</span></div></div>
+      <div class="pc-rates">${Object.keys(DEF_RATES).map(k => `<label>${RATE_LABEL[k]}<input type="number" step="0.01" min="0" data-pc-rate="${k}" value="${C.rates[k]}"></label>`).join('')}</div>
+      <div class="pc-tw"><table class="pc-t"><thead><tr><th>Product</th>${th('units', 'Sold')}<th>Avg price</th><th>Cost / unit</th><th>Profit / unit</th>${th('margin', 'Margin')}${th('profit', 'Total profit')}<th>Print time</th>${th('perHour', 'Profit / print hr')}</tr></thead>
+        <tbody>${R.slice(0, shown).map(row).join('')}</tbody></table></div>
+      ${R.length > shown ? `<div class="pc-more"><button class="filter-chip" data-pc-more>Show more (${R.length - shown})</button></div>` : ''}
+      <details class="pc-saved-list"><summary>Saved costs (${saved.length}) · what the AI has learned (${Object.keys(C.notes || {}).length})</summary>
+        <div class="pc-sl">${saved.map(e => `<div><span>${esc(e.item)}${e.estimated ? ' <span class="pc-tag est">estimate</span>' : ''}</span><span>${e.type === 'resin' ? num(e.ml) + ' ml' : num(e.grams) + ' g'} · ${num(e.print_minutes)} min${num(e.hands_on_minutes) ? ' · ' + num(e.hands_on_minutes) + ' min hands-on' : ''} · ${money(itemCost(e))}</span><button data-pc-del="${esc(e.item)}" title="Remove this saved cost">✕</button></div>`).join('') || '<div><span>Nothing saved yet — ask the assistant what it needs.</span></div>'}
+        ${Object.entries(C.notes || {}).map(([k, n]) => `<div><span>📝 ${esc(n && n.fact || '')}</span><span></span><button data-pc-note="${esc(k)}" title="Forget this">✕</button></div>`).join('')}</div></details>`;
+    body.querySelectorAll('[data-pc-sort]').forEach(b => b.onclick = () => { sortBy = b.dataset.pcSort === sortBy ? 'rev' : b.dataset.pcSort; draw(); });
+    const more = body.querySelector('[data-pc-more]'); if (more) more.onclick = () => { shown += 40; draw(); };
+    body.querySelectorAll('[data-pc-rate]').forEach(inp => inp.onchange = () => setRates({ [inp.dataset.pcRate]: num(inp.value) }).then(() => { toast('Saved'); draw(); }).catch(() => toast("Couldn't save — check the connection.", 'error')));
+    body.querySelectorAll('[data-pc-del]').forEach(b => b.onclick = () => { if (!confirm(`Remove the saved cost for "${b.dataset.pcDel}"?`)) return; forgetCost(b.dataset.pcDel).then(draw).catch(() => toast("Couldn't remove it — check the connection.", 'error')); });
+    body.querySelectorAll('[data-pc-note]').forEach(b => b.onclick = () => { window._fb.set(ref(COST + '/notes/' + b.dataset.pcNote), null).then(() => { delete C.notes[b.dataset.pcNote]; draw(); }).catch(() => toast("Couldn't remove it.", 'error')); });
+  }
+  function mdLite(t) {
+    const lines = esc(t || '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split('\n');
+    let h = '', inList = false;
+    for (const l of lines) {
+      const m = /^\s*(?:[-•*]|\d+\.)\s+(.*)$/.exec(l);
+      if (m) { if (!inList) { h += '<ul>'; inList = true; } h += `<li>${m[1]}</li>`; continue; }
+      if (inList) { h += '</ul>'; inList = false; }
+      h += l.trim() ? l + '<br>' : '<br>';
+    }
+    if (inList) h += '</ul>';
+    return h.replace(/(<br>)+$/, '');
+  }
+  function drawChat() {
+    const box = document.getElementById('pc-msgs'); if (!box) return;
+    if (!chat.length) { box.innerHTML = `<div class="pc-m a">Hi Collin — I'll work out what each product costs to make. Tap <b>What do you need from me?</b> and I'll start with your best sellers. Tip: the numbers I need are in your slicer (grams of filament or ml of resin, and print time for a plate).</div>`; return; }
+    box.innerHTML = chat.map(m => `<div class="pc-m ${m.role === 'user' ? 'u' : 'a'}${m.err ? ' err' : ''}">${m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : mdLite(m.text)}${m.saved && m.saved.length ? `<span class="pc-saved">✓ Saved: ${esc(m.saved.join(' · '))}</span>` : ''}</div>`).join('')
+      + (busy ? '<div class="pc-m a" id="pc-wait">Thinking…</div>' : '');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // ---------- saving ----------
+  async function setRates(r) {
+    const up = {}; for (const k of Object.keys(DEF_RATES)) if (r[k] !== undefined && r[k] !== null && isFinite(Number(r[k]))) { up[k] = Number(r[k]); }
+    if (!Object.keys(up).length) return [];
+    await window._fb.dbMod.update(ref(COST + '/rates'), up);
+    Object.assign(C.rates, up);
+    return Object.entries(up).map(([k, v]) => `${RATE_LABEL[k]} ${v}`);
+  }
+  async function saveCost(a) {
+    const item = String(a.item || '').trim().slice(0, 160); if (!item) throw new Error('no item name');
+    const e = { item, level: a.level === 'product' ? 'product' : 'part', type: a.type === 'resin' ? 'resin' : 'fdm', at: new Date().toISOString() };
+    for (const k of ['grams', 'ml', 'print_minutes', 'hands_on_minutes', 'extra_cost']) if (a[k] !== undefined && a[k] !== null && isFinite(Number(a[k]))) e[k] = Math.round(Number(a[k]) * 100) / 100;
+    if (a.estimated) e.estimated = true;
+    if (a.note) e.note = String(a.note).slice(0, 300);
+    const prev = C.parts[normItem(item)];
+    const merged = prev ? { ...prev, ...e, estimated: !!a.estimated } : e;
+    if (!merged.estimated) delete merged.estimated;
+    await window._fb.set(ref(COST + '/parts/' + fbEncodeKey(normItem(item))), merged);
+    C.parts[normItem(item)] = merged;
+    return `${item} ${money(itemCost(merged))}${merged.estimated ? ' (est.)' : ''}`;
+  }
+  async function forgetCost(item) {
+    await window._fb.set(ref(COST + '/parts/' + fbEncodeKey(normItem(item))), null);
+    delete C.parts[normItem(item)];
+  }
+  async function remember(fact) {
+    const id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), v = { fact: String(fact || '').slice(0, 400), at: new Date().toISOString() };
+    await window._fb.set(ref(COST + '/notes/' + id), v); C.notes[id] = v;
+  }
+
+  // ---------- the AI ----------
+  const TOOLS = [
+    { name: 'save_cost', description: 'Save (or update) what it takes to make ONE unit of a part or product. Call once per item, right after Collin answers. Convert per-plate numbers to per unit first.',
+      input_schema: { type: 'object', properties: {
+        item: { type: 'string', description: 'Exact part name from the part lists (or the product name for a whole-product cost).' },
+        level: { type: 'string', enum: ['part', 'product'], description: 'part = one printed part from a part list; product = the whole product when it has no part list.' },
+        type: { type: 'string', enum: ['fdm', 'resin'] },
+        grams: { type: 'number', description: 'FDM filament grams per unit.' },
+        ml: { type: 'number', description: 'Resin ml per unit.' },
+        print_minutes: { type: 'number', description: 'Printer time per unit in minutes (plate time ÷ units per plate).' },
+        hands_on_minutes: { type: 'number', description: 'Hands-on minutes per unit: support removal, cleanup, curing, paint, assembly.' },
+        extra_cost: { type: 'number', description: 'Other $ per unit (magnets, decals, hardware).' },
+        estimated: { type: 'boolean', description: 'true if YOU estimated it rather than Collin giving the numbers.' },
+        note: { type: 'string', description: 'Short note, e.g. "18 per Saturn plate, 3h20".' } }, required: ['item', 'type'] } },
+    { name: 'set_rates', description: 'Update the shop rates used for every cost.',
+      input_schema: { type: 'object', properties: { filament_per_kg: { type: 'number' }, resin_per_liter: { type: 'number' }, machine_per_hour: { type: 'number', description: 'Printer running cost per hour (power + wear).' }, labor_per_hour: { type: 'number' }, packaging_per_item: { type: 'number' }, fee_percent: { type: 'number', description: 'Card / platform fee as % of price.' } } } },
+    { name: 'remember', description: 'Remember a general fact that helps estimate future products (printer speeds, typical grams for a kind of part, paint time, plate sizes). Keep it to one short sentence.',
+      input_schema: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } },
+    { name: 'forget_cost', description: 'Delete a saved cost that is wrong or no longer used.', input_schema: { type: 'object', properties: { item: { type: 'string' } }, required: ['item'] } },
+  ];
+  function system() {
+    return `You are the profit & cost analyst built into Gridiron Studios' Print Queue app, talking with Collin (an owner). Gridiron designs, 3D-prints, paints and sells accessories for action figures — mostly 1:12 scale (G.I. Joe Classified etc.), some 1:18: weapons, gear, vehicle upgrades and full vehicles. Parts print on FDM printers (filament, grams) or resin printers (resin, ml).
+Your jobs: (1) work out what each product costs to make, (2) show which products make the most money and what direction to push, (3) get better at estimating NEW products from what Collin tells you.
+How the app computes cost (it does the math from what you save):
+- part per unit = material (grams/1000 × filament $/kg, or ml/1000 × resin $/L) + print minutes/60 × printer $/hr + hands-on minutes/60 × labor $/hr + extra $
+- product = sum of (qty × part) from its part list, + packing $/item. A product with no part list can get one whole-product cost (level "product").
+- profit per unit = avg price × (1 − card fee %) − cost.
+How to work:
+- Ask for what you need, at most 3 questions at a time, starting with the highest-revenue products that are missing costs. Prefer parts used by many products. Ask in shop terms: grams (or ml) for one unit from the slicer, plate print time and how many fit on a plate, hands-on minutes (supports, cleanup, paint), anything bought (magnets, hardware).
+- Save every answer right away with save_cost (one call per item) using the EXACT part names shown in the data. Convert per-plate numbers to per unit before saving. Then say in one short line what you saved.
+- If Collin doesn't know a number, estimate it from similar saved parts and the facts you've learned, save it with estimated=true, and say it's an estimate.
+- Use remember for general facts that will help estimate future products.
+- For a NEW product Collin describes: break it into likely parts, estimate each from the most similar known parts, give a cost range and a suggested price for a healthy margin, and ask the 1–2 questions that would tighten the estimate most. Only save it if Collin asks.
+- When recommending what to push, rank by total profit AND profit per print hour (printer time is the bottleneck), and point out products that lose money or have thin margins.
+- Keep replies short and plain — a few sentences or a short list, no tables, money with 2 decimals. Never invent sales numbers; use only the data below. Today is ${new Date().toDateString()}.`;
+  }
+  function dataBlock() {
+    const R = rows().sort((a, b) => b.rev - a.rev).slice(0, 70);
+    const r2 = n => Math.round(n * 100) / 100;
+    const lines = R.map((r, i) => {
+      const parts = r.level === 'parts' ? r.parts.map(x => `${x.qty}× "${x.name}" (${x.type}, ${x.plate}/plate${x.e ? `, saved: ${x.e.type === 'resin' ? num(x.e.ml) + 'ml' : num(x.e.grams) + 'g'}, ${num(x.e.print_minutes)}min, ${num(x.e.hands_on_minutes)}min hands-on${x.e.estimated ? ', estimate' : ''}` : ', NO COST YET'})`).join('; ') : r.level === 'product' ? 'whole-product cost saved' : (r.sku ? `SKU ${r.sku}, no part list` : 'no part list (not matched to a SKU)');
+      return `${i + 1}. ${r.p.n} | sold ${r.units} | avg $${r2(r.price)} | revenue $${Math.round(r.rev)} | cost ${r.unitCost !== null ? '$' + r2(r.unitCost) : r.partial !== null ? '≥$' + r2(r.partial) + ' (partial)' : 'unknown'} | profit/unit ${r.profitUnit !== null ? '$' + r2(r.profitUnit) : '?'} | print ${r.printMin ? Math.round(r.printMin) + 'min' : '?'} | parts: ${parts}`;
+    });
+    const used = new Set(); R.forEach(r => r.parts.forEach(x => used.add(normItem(x.name))));
+    const other = Object.values(C.parts).filter(e => !used.has(normItem(e.item))).map(e => `"${e.item}" (${e.level || 'part'}, ${e.type}, ${e.type === 'resin' ? num(e.ml) + 'ml' : num(e.grams) + 'g'}, ${num(e.print_minutes)}min, ${num(e.hands_on_minutes)}min hands-on${e.estimated ? ', estimate' : ''})`);
+    return `SHOP RATES: ${Object.keys(DEF_RATES).map(k => `${RATE_LABEL[k]} = ${C.rates[k]}`).join(', ')}
+FACTS YOU'VE LEARNED: ${Object.values(C.notes || {}).map(n => n && n.fact).filter(Boolean).join(' | ') || 'none yet'}
+SALES PERIOD: ${periodLabel()} (Collin can switch 3 months / 12 months / all)
+PRODUCTS BY REVENUE (top ${R.length}):
+${lines.join('\n') || 'no sales data'}
+OTHER SAVED COSTS: ${other.join('; ') || 'none'}`;
+  }
+  async function aiGate() {
+    const g = p => window._fb.get(ref(p)).then(s => s && s.val ? s.val() : null).catch(() => null);
+    const [k, st, u] = await Promise.all([g('ai/key'), g('ai/settings'), g('ai/usage/' + month())]);
+    return { key: typeof k === 'string' && k ? k : null, cap: st && num(st.cap) > 0 ? num(st.cap) : 50, used: (u && num(u.cost)) || 0 };
+  }
+  async function addUsage(cost) {
+    try {
+      const s = await window._fb.get(ref('ai/usage/' + month())); const v = (s && s.val && s.val()) || {};
+      await window._fb.dbMod.update(ref('ai/usage'), { [month()]: { cost: Math.round(((num(v.cost)) + cost) * 10000) / 10000, n: num(v.n) + 1 } });
+    } catch (e) { console.warn('ai usage', e); }
+  }
+  async function runTool(t) {
+    const a = t.input || {};
+    if (t.name === 'save_cost') { const r = await saveCost(a); return { text: 'Saved: ' + r, label: r }; }
+    if (t.name === 'set_rates') { const ch = await setRates(a); return { text: ch.length ? 'Rates saved: ' + ch.join(', ') : 'No rates changed', label: ch.join(', ') }; }
+    if (t.name === 'remember') { await remember(a.fact); return { text: 'Remembered.', label: '' }; }
+    if (t.name === 'forget_cost') { await forgetCost(a.item); return { text: 'Removed ' + a.item, label: 'removed ' + a.item }; }
+    return { text: 'Unknown tool', label: '' };
+  }
+  async function send() {
+    const q = document.getElementById('pc-q'); if (!q) return;
+    const text = q.value.trim(); if (!text || busy) return;
+    if (!fbOk()) { toast("Can't reach the AI right now — no connection.", 'error'); return; }
+    q.value = ''; q.style.height = '';
+    chat.push({ role: 'user', text }); busy = true; drawChat(); saveChat();
+    const bot = { role: 'assistant', text: '', saved: [] };
+    try {
+      if (!loaded) await load();
+      const G = await aiGate();
+      if (!G.key) throw new Error('The AI key is missing — add it in Product Planner → Ask AI → ⚙.');
+      if (G.used >= G.cap) throw new Error(`This month's AI limit ($${G.cap}) is used up — it resets on the 1st. You can raise it in Product Planner → Ask AI → ⚙.`);
+      const M = deep ? DEEP : MODEL;
+      convStart = conv.length;
+      conv.push({ role: 'user', content: text });
+      // keep the conversation small: last ~16 turns, starting at a plain user message
+      while (conv.length > 16) { conv.shift(); while (conv.length && !(conv[0].role === 'user' && typeof conv[0].content === 'string')) conv.shift(); }
+      let spent = 0;
+      for (let step = 0; step < 8; step++) {
+        const body = { model: M.model, max_tokens: M.max, thinking: M.thinking, output_config: { effort: M.effort }, tools: TOOLS,
+          system: [{ type: 'text', text: system() }, { type: 'text', text: dataBlock(), cache_control: { type: 'ephemeral' } }], messages: conv };
+        const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-api-key': G.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(body) });
+        if (!res.ok) { let m = ''; try { const j = await res.json(); m = (j && j.error && j.error.message) || ''; } catch {}
+          throw new Error(res.status === 401 ? 'The AI key was rejected.' : res.status === 429 ? 'The AI is busy or out of credit — try again in a minute.' : res.status >= 500 ? 'Claude is busy right now — try again in a moment.' : (m || 'The AI had a problem — try again.')); }
+        const j = await res.json(), us = j.usage || {}, pr = M.price;
+        spent += ((us.input_tokens || 0) * pr.in + (us.cache_creation_input_tokens || 0) * pr.cacheW + (us.cache_read_input_tokens || 0) * pr.cacheR + (us.output_tokens || 0) * pr.out) / 1e6;
+        const content = Array.isArray(j.content) ? j.content : [];
+        conv.push({ role: 'assistant', content });
+        const said = content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+        if (said) bot.text = bot.text ? bot.text + '\n\n' + said : said;
+        const calls = content.filter(b => b.type === 'tool_use');
+        if (!calls.length || j.stop_reason !== 'tool_use') break;
+        const results = [];
+        for (const t of calls) {
+          try { const r = await runTool(t); if (r.label) bot.saved.push(r.label); results.push({ type: 'tool_result', tool_use_id: t.id, content: r.text }); }
+          catch (e) { results.push({ type: 'tool_result', tool_use_id: t.id, content: 'Failed: ' + (e && e.message || e), is_error: true }); }
+        }
+        conv.push({ role: 'user', content: results });
+        draw(); drawChat();
+      }
+      addUsage(spent);
+      if (!bot.text) bot.text = bot.saved.length ? 'Saved.' : '(No answer came back — try rephrasing.)';
+    } catch (e) {
+      console.warn('cost assistant', e); bot.err = !bot.text; bot.text = bot.text ? bot.text + '\n\n(Stopped: ' + (e.message || 'error') + ')' : (e.message || "Couldn't reach the AI — check the connection.");
+      // drop the unfinished exchange so the next question starts clean (saved costs stay saved)
+      if (convStart >= 0 && convStart <= conv.length) conv.length = convStart;
+    }
+    busy = false; chat.push(bot); saveChat(); draw(); drawChat();
+  }
+
+  // ---------- hook into the Stats page ----------
+  const _origRenderStats = window.renderStats;
+  if (typeof _origRenderStats === 'function') {
+    window.renderStats = function () {
+      const r = _origRenderStats.apply(this, arguments);
+      try {
+        const view = document.getElementById('view-stats');
+        if (view && !view.classList.contains('hidden') && isCollin()) { if (!loaded && !loading) load(); else draw(); }
+      } catch (e) { console.warn('cost assistant', e); }
+      return r;
+    };
+  }
+  window.PQCost = { load, draw, rows: () => rows(), _state: () => ({ C, TOP, conv, chat }) };
+})();
+</script>
+
 </body>
 </html>
