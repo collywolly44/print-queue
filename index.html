@@ -6948,7 +6948,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 186;
+const APP_BUILD = 187;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -20353,7 +20353,7 @@ function finishDrag(drop) {
       }
       return { sku: raw, raw: '', bad: !!raw && topSkuNum(raw) !== null };
     }
-    function parseOrders(rows) {
+    function parseOrders(rows, win) {
       const norm = v => (v === null || v === undefined) ? '' : (v instanceof Date ? v : String(v).trim());
       const num = v => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number') return v; const t = String(v).replace(/[$,\s]/g, ''); const neg = /^\(.*\)$/.test(t); const n = parseFloat(t.replace(/[()]/g, '')); return isNaN(n) ? null : (neg ? -n : n); };
       const p2 = n => String(n).padStart(2, '0');
@@ -20383,7 +20383,7 @@ function finishDrag(drop) {
         if (cc.name >= 0 && cc.qty >= 0 && (cc.total >= 0 || cc.price >= 0)) { hi = i; c = cc; }
       }
       if (hi < 0) throw new Error("Couldn't find the product name, quantity and price columns in that file.");
-      const by = {}, monthSet = new Set(), orders = new Set();
+      const by = {}, monthSet = new Set(), orders = new Set(), ordM = {};
       let lastId = '', lastDate = '', lastStatus = '', lines = 0, skipped = 0, from = '', to = '';
       for (let i = hi + 1; i < rows.length; i++) {
         const r = rows[i] || [];
@@ -20396,7 +20396,8 @@ function finishDrag(drop) {
         const q = num(r[c.qty]) || 0; if (q <= 0) continue;
         const tot = c.total >= 0 ? num(r[c.total]) : null;
         const rev = tot !== null ? tot : (num(r[c.price]) || 0) * q;
-        const d = dv || lastDate; if (!d) { skipped++; continue; }
+        let d = dv || lastDate; if (!d) { skipped++; continue; }
+        if (win) { if (d > win.to) d = win.to; else if (d < win.from) d = win.from; }
         const ym = d.slice(0, 7); monthSet.add(ym);
         const pid = c.pid >= 0 ? String(norm(r[c.pid])) : '';
         const key = pid ? 'p' + pid : name.toLowerCase();
@@ -20405,7 +20406,7 @@ function finishDrag(drop) {
         if (d >= x.last) { x.last = d; x.n = name; }   // keep the newest title
         const mm = x.m[ym] || (x.m[ym] = { r: 0, q: 0 }); mm.r += rev; mm.q += q;
         if (!x.sku && c.sku >= 0) x.sku = String(norm(r[c.sku]));
-        lines++; orders.add(id || lastId || (d + '|' + i));
+        lines++; const oid = id || lastId || (d + '|' + i); orders.add(oid); (ordM[ym] = ordM[ym] || new Set()).add(oid);
         if (!from || d < from) from = d; if (!to || d > to) to = d;
       }
       if (!lines) throw new Error('No product sales were found in that file.');
@@ -20416,7 +20417,8 @@ function finishDrag(drop) {
         a: [...new Set([...x.names].map(short))].filter(t => t !== short(x.n)).slice(0, 6).map(t => t.slice(0, 120)).concat([...x.skus].filter(t => t !== x.sku).slice(0, 6).map(t => 'SKU ' + t.slice(0, 40))),
         r: months.map(m => R2(x.m[m] ? x.m[m].r : 0)), q: months.map(m => x.m[m] ? x.m[m].q : 0) }))
         .sort((a, b) => b.r.reduce((s, v) => s + v, 0) - a.r.reduce((s, v) => s + v, 0));
-      return { months, products, from, to, lines, orders: orders.size, skipped };
+      const om = {}; for (const m of months) om[m] = ordM[m] ? ordM[m].size : 0;
+      return { months, products, from, to, lines, orders: orders.size, skipped, om };
     }
     function normTop(v) {
       if (!v) return null;
@@ -20475,7 +20477,7 @@ function finishDrag(drop) {
       if (topState === 'err') { el.innerHTML = `<div class="pnl-empty"><b>${topErr === 'rules' ? 'Firebase is blocking this.' : "Can't reach it right now."}</b><p>${topErr === 'rules' ? 'The finance rule in Firebase needs to allow this login.' : 'Check the connection and try again.'}</p><button class="btn small flat" data-top-retry>Try again</button></div>`; wireTop(el); return; }
       const T = topData;
       if (!T) {
-        el.innerHTML = `<div class="pnl-empty"><div class="pnl-big">🏆</div><b>No sales data yet</b>${pnlEdit() ? `<p>In Weebly, go to <b class="inl">Store → Orders → Export</b>, pick this year (today included) and upload the CSV on the <b>Tools</b> page → <b>Financials</b>.</p>${upBtn('Go to Tools → Financials', 'primary')}` : '<p>Collin uploads it from Weebly — check back soon.</p>'}</div>`;
+        el.innerHTML = `<div class="pnl-empty"><div class="pnl-big">🏆</div><b>No sales data yet</b>${pnlEdit() ? `<p>In Weebly, go to <b class="inl">Store → Orders → Export</b>, pick the month you need and upload the CSV on the <b>Tools</b> page → <b>Financials</b>.</p>${upBtn('Go to Tools → Financials', 'primary')}` : '<p>Collin uploads it from Weebly — check back soon.</p>'}</div>`;
         wireTop(el); return;
       }
       const M = T.months.length, k = topPeriod === 'year' ? -1 : T.months.indexOf(topPeriod);
@@ -20498,7 +20500,7 @@ function finishDrag(drop) {
           <div class="pnl-acts">${upBtn('⇪ Update')}</div>
         </div>
         <div class="top-per">
-          <div class="seg"><button data-top-per="year" class="${k < 0 ? 'on' : ''}">Whole year</button><button data-top-per="${T.months[M - 1]}" class="${k === M - 1 ? 'on' : ''}">${mLabel(T.months[M - 1])}${T.months[M - 1] === nowYm ? ' (so far)' : ''}</button></div>
+          <div class="seg"><button data-top-per="year" class="${k < 0 ? 'on' : ''}">${T.months[0].slice(0, 4) === T.months[M - 1].slice(0, 4) ? 'Whole year' : 'Last ' + M + ' months'}</button><button data-top-per="${T.months[M - 1]}" class="${k === M - 1 ? 'on' : ''}">${mLabel(T.months[M - 1])}${T.months[M - 1] === nowYm ? ' (so far)' : ''}</button></div>
           <label class="top-pick">or a month <select data-top-month>${['<option value="">—</option>', ...T.months.slice().reverse().map(m => `<option value="${m}"${m === topPeriod ? ' selected' : ''}>${mLabel(m, true)}${m === nowYm ? ' (so far)' : ''}</option>`)].join('')}</select></label>
         </div>
         <div class="top-search"><input type="search" data-top-q placeholder="Search all ${all.length.toLocaleString()} sold products — name, code or SKU" value="${esc(topQuery)}" autocomplete="off" spellcheck="false"><span class="top-qn" data-top-qn></span></div>
@@ -20576,11 +20578,28 @@ function finishDrag(drop) {
       const head = rows.slice(0, 6).map(r => (r || []).join(' ')).join(' ').toLowerCase();
       if (kind === 'top') {
         if (/profit and loss|profit & loss|balance sheet|general ledger|transaction detail/.test(head)) throw new Error("That's a QuickBooks report — this button takes the Weebly orders export.");
-        const res = parseOrders(rows), tot = sumA(res.products.map(p => sumA(p.r)));
+        const ymd = t => { const x = new Date(t * 1000); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+        const wm = /-(\d{9,11})-(\d{9,11})\.(csv|xlsx?)$/i.exec(file.name || '');
+        let win = wm && +wm[2] > +wm[1] ? { from: ymd(+wm[1]), to: ymd(+wm[2]) } : null;
+        let res = parseOrders(rows, win);
+        if (!win && res.months.length > 1 && res.to === res.months[res.months.length - 1] + '-01') {   // renamed file: a month with only the 1st in it is last night's orders in UTC
+          const pm = res.months[res.months.length - 2]; win = { from: '0000-00-00', to: pm + '-' + String(daysIn(pm)).padStart(2, '0') }; res = parseOrders(rows, win);
+        }
+        const tot = sumA(res.products.map(p => sumA(p.r)));
+        // v1.187: only the new month(s) need uploading. Months in this file REPLACE those months; every other saved month is kept.
+        const sn = await window._fb.get(window._fb.ref(_fbDb, TOP_PATH)), raw = sn && sn.val && sn.val(), old = raw ? normTop(raw) : null;
+        const M = mergeTop(old, raw && raw.om, res);
+        const span = ms => ms.length > 1 ? `${mLabel(ms[0])} – ${mLabel(ms[ms.length - 1], true)}` : ms.length ? mLabel(ms[0], true) : '';
+        const notes = [];
+        if (M.replaced.length) notes.push(`Replaces ${span(M.replaced)}.`); else notes.push(`Adds ${span(res.months)}.`);
+        if (M.kept.length) notes.push(`Keeps ${span(M.kept)} from earlier uploads.`);
+        if (M.dropped.length) notes.push(`Drops ${span(M.dropped)} — only the last 12 months are kept.`);
+        if (M.gap.length) notes.push(`Heads up: ${span(M.gap)} ${M.gap.length > 1 ? 'are' : 'is'} missing — upload ${M.gap.length > 1 ? 'those months' : 'that month'} too.`);
+        if (old && old.months.includes(res.from.slice(0, 7)) && +res.from.slice(8, 10) > 3) notes.push(`Heads up: this file starts ${fmtDay(res.from)}, so ${mLabel(res.from.slice(0, 7), true)} will only count sales from then on.`);
         return {
-          summary: `${res.lines.toLocaleString()} product lines in ${res.orders.toLocaleString()} orders, ${fmtDay(res.from)} – ${fmtDay(res.to)}: ${money(tot, true)} in product sales across ${res.products.length.toLocaleString()} products.`,
+          summary: `${res.lines.toLocaleString()} product lines in ${res.orders.toLocaleString()} orders, ${fmtDay(res.from)} – ${fmtDay(res.to)}: ${money(tot, true)} in product sales. ${notes.join(' ')}`,
           async save() {
-            const rec = { months: res.months, products: res.products, from: res.from, to: res.to, orders: res.orders, uploadedAt: at(), file: name, by: 'collin' };
+            const rec = { months: M.months, products: M.products, from: M.from, to: M.to, orders: M.orders, om: M.om, uploadedAt: at(), file: name, by: 'collin' };
             await window._fb.dbMod.update(fin(), { top: rec });
             if (topState === 'ok') { topData = normTop(JSON.parse(JSON.stringify(rec))); topPeriod = 'year'; renderTop(); } else { topState = 'idle'; topData = null; }
             done(); return 'Top Sellers updated';
@@ -20591,10 +20610,14 @@ function finishDrag(drop) {
       if (kind === 'pnl') {
         if (k === 'bs') throw new Error('That looks like the Balance Sheet Detail — use the Balance Sheet button.');
         const parsed = parsePnl(rows, new Date()), M = parsed.months.length;
+        let old = pnlState === 'ok' ? pnlData : null;
+        if (!old) { const sn = await window._fb.get(window._fb.ref(_fbDb, PNL_PATH)); const v = sn && sn.val && sn.val(); old = v ? normPnl(v) : null; }
+        const keep = old ? old.months.filter(m => !parsed.months.includes(m)) : [];
+        const out = keep.length ? mergePnl(old, parsed) : parsed, span = ms => ms.length > 1 ? `${mLabel(ms[0])} – ${mLabel(ms[ms.length - 1], true)}` : mLabel(ms[0], true);
         return {
-          summary: `${M > 1 ? `${mLabel(parsed.months[0], true)} – ${mLabel(parsed.months[M - 1], true)}` : mLabel(parsed.months[0], true)} (${M} finished month${M === 1 ? '' : 's'}): ${money(sumA(parsed.income.total), true)} in sales. Any month that isn't over yet is left out.`,
+          summary: `${span(parsed.months)} (${M} finished month${M === 1 ? '' : 's'}): ${money(sumA(parsed.income.total), true)} in sales. ${keep.length ? `Keeps ${span(out.months.filter(m => !parsed.months.includes(m)))} from earlier uploads.` : 'Any month that isn\'t over yet is left out.'}`,
           async save() {
-            const rec = { ...parsed, uploadedAt: at(), file: name, by: 'collin' };
+            const rec = { ...out, uploadedAt: at(), file: name, by: 'collin' };
             await window._fb.dbMod.update(fin(), { pnl: rec });
             if (pnlState === 'ok') { pnlData = normPnl(JSON.parse(JSON.stringify(rec))); renderPnl(); } else { pnlState = 'idle'; pnlData = null; txData = null; }
             done(); return 'P&L updated';
@@ -20610,16 +20633,77 @@ function finishDrag(drop) {
       const tx = parseBsDetail(rows, base.months, cats);
       let bank = null; try { bank = parseBsBank(rows); } catch (e) { console.warn('bank balance', e); }
       if (!tx.length) throw new Error("No purchases in that Balance Sheet Detail matched the P&L's months and costs. Is the P&L up to date?");
-      const B = base.months.length;
+      const NM = new Set(tx.map(t => t.d.slice(0, 7)));   // by the purchase's own date (a Nov 2 owner payout can count for October) if (bank) bank.days.forEach(x => NM.add(x.d.slice(0, 7)));
+      const osn = await window._fb.get(window._fb.ref(_fbDb, TX_PATH)), ov = osn && osn.val && osn.val();
+      const oldRows = ov ? pArr(ov.rows).filter(Boolean).filter(r => !NM.has(String(r.d || '').slice(0, 7))) : [];
+      const rowsOut = [...oldRows, ...tx].sort((a, b) => String(a.d).localeCompare(String(b.d)));
+      let bankOut = bank || null;
+      const ob = ov && ov.bank && ov.bank.end ? normTx({ rows: [], bank: ov.bank }).bank : null;
+      if (ob && oldRows.length) {
+        if (!bank) bankOut = ob;
+        else {
+          const first = [...NM].sort()[0];
+          const days = [...ob.days.filter(x => !NM.has(x.d.slice(0, 7))), ...bank.days].sort((a, b) => a.d.localeCompare(b.d));
+          bankOut = { end: bank.end > ob.end ? bank.end : ob.end, begin: (ob.days[0] ? ob.days[0].d.slice(0, 7) : first) < first ? ob.begin : bank.begin, names: [...new Set([...ob.names, ...bank.names])], days };
+        }
+      }
+      const nm = [...NM].sort(), keptM = [...new Set(oldRows.map(r => String(r.d).slice(0, 7)))].sort();
+      const span = ms => ms.length > 1 ? `${mLabel(ms[0])} – ${mLabel(ms[ms.length - 1], true)}` : ms.length ? mLabel(ms[0], true) : '';
       return {
-        summary: `${tx.length.toLocaleString()} purchases matched to the P&L's costs (${B > 1 ? `${mLabel(base.months[0])} – ${mLabel(base.months[B - 1], true)}` : mLabel(base.months[0], true)}).`,
+        summary: `${tx.length.toLocaleString()} purchases in ${span(nm)} matched to the P&L's costs.${keptM.length ? ` Keeps the ${oldRows.length.toLocaleString()} purchases from ${span(keptM)} saved earlier.` : ''}`,
         async save() {
-          const rec = { rows: tx, bank: bank || null, uploadedAt: at(), file: name, by: 'collin' };
+          const rec = { rows: rowsOut, bank: bankOut, uploadedAt: at(), file: name, by: 'collin' };
           await window._fb.dbMod.update(fin(), { txns: rec });
           if (pnlState === 'ok') { txData = normTx(JSON.parse(JSON.stringify(rec))); renderPnl(); } else { pnlState = 'idle'; pnlData = null; txData = null; }
           done(); return 'Purchases updated';
         },
       };
+    }
+    // v1.187: fold a P&L with only some months into the saved one (months in the new file win)
+    function mergePnl(old, neu) {
+      const months = [...new Set([...old.months, ...neu.months])].sort().slice(-12);
+      const src = months.map(m => neu.months.includes(m) ? ['n', neu.months.indexOf(m)] : ['o', old.months.indexOf(m)]);
+      const R2 = n => Math.round(n * 100) / 100;
+      const pick = (xo, xn, key) => src.map(([w, j]) => { const x = w === 'n' ? xn : xo, a = x && x[key]; return a ? R2(Number(a[j]) || 0) : 0; });
+      const nodes = (a, b) => {
+        const ma = new Map((a || []).map(x => [x.n, x])), mb = new Map((b || []).map(x => [x.n, x])), names = [...(b || []).map(x => x.n), ...(a || []).map(x => x.n).filter(n => !mb.has(n))];
+        return names.map(n => {
+          const xo = ma.get(n), xn = mb.get(n), o = { n, v: pick(xo, xn, 'v') }, c = nodes(xo && xo.c, xn && xn.c);
+          if (c.length) o.c = c;
+          if ((xo && xo.o) || (xn && xn.o)) { const ow = pick(xo, xn, 'o'); if (ow.some(Boolean)) o.o = ow; }
+          return o;
+        }).filter(x => x.v.some(Boolean) || x.c);
+      };
+      const out = { months, lines: {} };
+      for (const k of ['income', 'cogs', 'expenses', 'otherIncome', 'otherExpenses']) if (old[k] || neu[k]) out[k] = { total: pick(old[k], neu[k], 'total'), items: nodes(old[k] && old[k].items, neu[k] && neu[k].items) };
+      for (const k of new Set([...Object.keys(old.lines || {}), ...Object.keys(neu.lines || {})])) out.lines[k] = pick(old.lines, neu.lines, k);
+      return out;
+    }
+    // v1.187: fold a new orders export into the saved one, month by month (rolling 12 months)
+    function mergeTop(old, oldOm, res) {
+      const nm = new Set(res.months), R2 = n => Math.round(n * 100) / 100;
+      const all = [...new Set([...(old ? old.months : []), ...res.months])].sort(), months = all.slice(-12);
+      const dropped = all.slice(0, Math.max(0, all.length - 12)), idx = {}; months.forEach((m, i) => { idx[m] = i; });
+      const kept = old ? old.months.filter(m => !nm.has(m) && idx[m] !== undefined) : [], replaced = old ? old.months.filter(m => nm.has(m)) : [];
+      const gap = []; for (let i = 1; i < months.length; i++) { let [y, mo] = months[i - 1].split('-').map(Number); for (;;) { mo++; if (mo > 12) { mo = 1; y++; } const ym = `${y}-${String(mo).padStart(2, '0')}`; if (ym >= months[i]) break; gap.push(ym); } }
+      const by = {};
+      const add = (p, src, isNew) => {
+        const k = p.k || String(p.n).toLowerCase().slice(0, 80);
+        const x = by[k] || (by[k] = { k, n: p.n, sku: p.sku || '', a: [], r: months.map(() => 0), q: months.map(() => 0) });
+        if (isNew) { x.n = p.n; if (p.sku) x.sku = p.sku; } else if (!x.sku) x.sku = p.sku || '';
+        x.a = [...new Set([...x.a, ...(p.a || [])])];
+        src.forEach((m, j) => { const i = idx[m]; if (i === undefined || (!isNew && nm.has(m))) return; x.r[i] += Number(p.r[j]) || 0; x.q[i] += Number(p.q[j]) || 0; });
+      };
+      if (old) old.products.forEach(p => add(p, old.months, false));
+      res.products.forEach(p => add(p, res.months, true));
+      const products = Object.values(by).map(x => ({ ...x, r: x.r.map(R2), a: x.a.filter(t => t !== x.n).slice(0, 8) }))
+        .filter(x => x.q.some(v => v > 0) || x.r.some(v => Math.abs(v) >= 0.5))
+        .sort((a, b) => sumA(b.r) - sumA(a.r));
+      const om = {}; months.forEach(m => { om[m] = nm.has(m) ? (res.om[m] || 0) : (oldOm && Number(oldOm[m])) || 0; });
+      const keptFrom = kept.length ? (old.from && old.from.slice(0, 7) === kept[0] ? old.from : kept[0] + '-01') : '';
+      const keptTo = kept.length ? (old.to && old.to.slice(0, 7) === kept[kept.length - 1] ? old.to : kept[kept.length - 1] + '-' + String(daysIn(kept[kept.length - 1])).padStart(2, '0')) : '';
+      const from = [res.from, keptFrom].filter(Boolean).sort()[0], to = [res.to, keptTo].filter(Boolean).sort().pop();
+      return { months, products, om, orders: sumA(Object.values(om)), from, to, kept, replaced, dropped, gap };
     }
     finApi = { prepare: financePrepare };
     // ===================== v1.140: Ask AI (bottom-right of the Ideas box) =====================
@@ -23061,13 +23145,13 @@ OTHER SAVED COSTS: ${other.join('; ') || 'none'}`;
 (function () {
   const CARDS = [
     { kind: 'pnl', src: 'QuickBooks', title: 'Profit and Loss by Month',
-      how: 'Reports → <b>Profit and Loss by Month</b> → this year → export to Excel. Only finished months are used.',
+      how: 'Reports → <b>Profit and Loss by Month</b> → export to Excel or CSV. The new month is enough — or the whole year. Months in the file replace the saved ones; the rest stay. Unfinished months are skipped.',
       feeds: 'Planner P&amp;L', accept: '.xlsx,.xls,.csv', btn: 'Upload P&amp;L' },
     { kind: 'bs', src: 'QuickBooks', title: 'Balance Sheet Detail',
-      how: 'Reports → <b>Balance Sheet Detail</b> → this year → export to Excel or CSV. Upload it after the P&amp;L — the purchases are matched to its costs.',
+      how: 'Reports → <b>Balance Sheet Detail</b> → <b>just the new month</b> → export to Excel or CSV. Upload it after the P&amp;L — the purchases are matched to its costs. Earlier months stay.',
       feeds: 'P&amp;L purchases + bank balance', accept: '.xlsx,.xls,.csv', btn: 'Upload Balance Sheet' },
     { kind: 'top', src: 'Weebly', title: 'Orders export',
-      how: 'Store → <b>Orders</b> → Export → this year (today included) → CSV.',
+      how: 'Store → <b>Orders</b> → Export → <b>just the new month</b> (like Nov 1 – Nov 30) → CSV. Each month in the file replaces that month; the earlier months stay. The last 12 months are kept.',
       feeds: 'Planner Top Sellers + Stats cost assistant', accept: '.csv,.xlsx,.xls', btn: 'Upload orders' },
   ];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
