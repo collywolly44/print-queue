@@ -5880,7 +5880,7 @@ function render(t) {
 /* ---------- playback ---------- */
 let start = performance.now(), manual = null, raf = 0, stopped = false; const bootWall = Date.now();
 // ---- loading gate: ENTER shows once the app is ready AND at least MIN_SECONDS of the animation have played ----
-const MIN_SECONDS = 2.9;   // the logo finishes at ~2.8s; when the bar is full AND the app is ready it fades into the app
+const MIN_SECONDS = 3.9;   // v1.192: the logo finishes at ~2.8s, then holds one more second before fading into the app
 const BOOT_SPEED = 1;      // v1.189: real speed (1.188's 2× looked fast-forwarded)
 let appReady = false, enterAt = null, entering = false;
 let barP = 0;
@@ -6978,7 +6978,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 189;
+const APP_BUILD = 192;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -11042,6 +11042,7 @@ function renderLibrary() {
         </div>
         <div class="lib-card-foot">
           <button class="btn btn-sm" data-action="add-part">+ Add part</button>
+          <button class="btn btn-sm nav-collin-only" data-action="copy-parts" title="Copy every part from another SKU into this one — handy for similar products">⧉ Copy parts from…</button>
           <input type="text" class="lib-input lib-notes" value="${escapeAttr(r.notes)}" placeholder="Notes (optional)">
           <label class="lib-vehicle-label" title="Tag this SKU as a vehicle. Vehicle orders are NOT pushed up the queue when they age past 14 days, because vehicles take longer to print and your site quotes 30-45 business days for them.">
             <input type="checkbox" class="lib-vehicle" ${r.isVehicle ? 'checked' : ''}>
@@ -11415,6 +11416,8 @@ function wireLibraryCards(container) {
     });
 
     // Add part button
+    const cpBtn = card.querySelector('[data-action="copy-parts"]');   // v1.190
+    if (cpBtn) cpBtn.addEventListener('click', () => { if (window.openCopyParts) window.openCopyParts(sku); });
     card.querySelector('[data-action="add-part"]').addEventListener('click', () => {
       const lib = ensureLibEntry();
       // Default new part's type to the most recent part's type, or resin
@@ -23389,6 +23392,128 @@ ${rest.length ? `PLUS ${rest.length} smaller products sold last month: ${rest.re
     const tab = document.querySelector('.tools-tab[data-tools-tab="finance"]'); if (tab) tab.click();
     try { window.scrollTo({ top: 0 }); } catch {}
   };
+})();
+</script>
+
+<!-- ============== v1.190: Products page — copy all parts from another SKU (Collin) ============== -->
+<style>
+#cp-ov { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#cp-ov .cp-box { background: var(--panel); border: 1px solid var(--line-bright); border-radius: 10px; width: min(640px, 100%); max-height: min(86vh, 760px); display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.cp-h { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }
+.cp-t { font-size: 17px; font-weight: 700; color: var(--ink); }
+.cp-s { font-size: 12.5px; color: var(--ink-dim); margin-top: 3px; overflow-wrap: anywhere; }
+.cp-h .search { width: 100%; margin-top: 10px; }
+.cp-list { overflow-y: auto; padding: 6px 8px; flex: 1; min-height: 120px; }
+.cp-it { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 8px 10px; color: var(--ink); font: inherit; cursor: pointer; }
+.cp-it:hover { background: var(--panel-2); }
+.cp-it.on { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--panel)); }
+.cp-it b { font: 600 12.5px 'JetBrains Mono', monospace; }
+.cp-it .nm { font-size: 13px; color: var(--ink-dim); grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-it .pc { grid-row: 1 / span 2; grid-column: 2; align-self: center; font: 11px 'JetBrains Mono', monospace; color: var(--ink-faint); white-space: nowrap; }
+.cp-it .sim { font: 600 9.5px 'JetBrains Mono', monospace; color: var(--green); margin-left: 6px; letter-spacing: .05em; }
+.cp-prev { border-top: 1px solid var(--line); padding: 10px 18px; font-size: 12.5px; color: var(--ink-dim); max-height: 190px; overflow-y: auto; }
+.cp-prev ul { margin: 6px 0 0; padding-left: 18px; }
+.cp-prev li { margin: 2px 0; color: var(--ink); }
+.cp-prev li small { color: var(--ink-faint); font-family: 'JetBrains Mono', monospace; margin-left: 6px; }
+.cp-prev li.dup { color: var(--ink-faint); text-decoration: line-through; }
+.cp-mode { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; color: var(--ink); }
+.cp-mode label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.cp-f { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px 16px; border-top: 1px solid var(--line); }
+.cp-empty { padding: 24px; text-align: center; color: var(--ink-faint); font-size: 13px; }
+#cp-undo { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 9001; background: #1b2028; color: #eef1f5; border: 1px solid var(--line-bright); border-radius: 10px; padding: 10px 14px; display: flex; gap: 14px; align-items: center; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.45); max-width: calc(100vw - 24px); }
+#cp-undo button { background: none; border: 0; color: var(--amber); font-weight: 700; cursor: pointer; font: inherit; }
+@media (max-width: 600px) { #cp-ov { align-items: flex-end; padding: 0; } #cp-ov .cp-box { border-radius: 14px 14px 0 0; max-height: 92vh; } .cp-f .btn { flex: 1; min-height: 42px; } }
+</style>
+<script>
+(function () {
+  const esc = s => escapeHtml(String(s == null ? '' : s));
+  const words = s => new Set(String(s || '').toLowerCase().replace(/&amp;/g, '&').split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^(the|and|for|with|joe|classified|scale|112|118)$/.test(w)));
+  const nums = s => new Set((String(s || '').match(/\d{2,4}/g) || []).map(Number));
+  const pName = p => typeof p === 'string' ? p : (p && p.name) || '';
+  const clonePart = p => typeof p === 'string' ? { name: p, yield: 1, qty: 1, type: 'resin' } : JSON.parse(JSON.stringify(p));
+  let st = null;
+
+  function candidates(target) {
+    const tl = state.library[target] || {}, tn = tl.name || ((state.orders || []).find(o => o.sku === target) || {}).item || '';
+    const tw = words(target + ' ' + tn), tnum = nums(target);
+    const out = [];
+    for (const [sku, lib] of Object.entries(state.library || {})) {
+      if (sku === target || !lib || !Array.isArray(lib.parts)) continue;
+      const parts = lib.parts.filter(p => pName(p).trim());
+      if (!parts.length) continue;
+      let sim = 0; const w = words(sku + ' ' + (lib.name || '')); w.forEach(x => { if (tw.has(x)) sim++; });
+      nums(sku).forEach(n => { if (tnum.has(n)) sim += 3; else for (const m of tnum) if (Math.abs(n - m) <= 2) sim += 1; });
+      out.push({ sku, name: lib.name || '', parts, sim, hay: (sku + ' ' + (lib.name || '') + ' ' + parts.map(pName).join(' ')).toLowerCase() });
+    }
+    return out.sort((a, b) => b.sim - a.sim || a.sku.localeCompare(b.sku));
+  }
+  function close() { const o = document.getElementById('cp-ov'); if (o) o.remove(); document.removeEventListener('keydown', onKey, true); st = null; }
+  function onKey(e) { if (e.key === 'Escape' && st) { e.preventDefault(); e.stopPropagation(); close(); } }
+  function draw() {
+    const ov = document.getElementById('cp-ov'); if (!ov || !st) return;
+    const qw = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = st.all.filter(c => qw.every(w => c.hay.includes(w))).slice(0, 60);
+    ov.querySelector('.cp-list').innerHTML = list.length ? list.map(c => `<button type="button" class="cp-it${st.pick === c.sku ? ' on' : ''}" data-cp="${esc(c.sku)}">
+        <span><b>${esc(c.sku)}</b>${c.sim >= 2 && !qw.length ? '<span class="sim">SIMILAR</span>' : ''}</span>
+        <span class="pc">${c.parts.length} part${c.parts.length === 1 ? '' : 's'}</span>
+        <span class="nm">${esc(c.name || '—')}</span></button>`).join('')
+      : `<div class="cp-empty">${st.all.length ? 'No SKUs with parts match.' : 'No other SKU has parts yet.'}</div>`;
+    const src = st.all.find(c => c.sku === st.pick), have = new Set(st.cur.map(p => pName(p).trim().toLowerCase()));
+    const prev = ov.querySelector('.cp-prev'), go = ov.querySelector('[data-cp-go]');
+    if (!src) { prev.innerHTML = 'Pick the SKU to copy from.'; go.disabled = true; go.textContent = 'Copy parts'; return; }
+    const replace = st.mode === 'replace', dups = src.parts.filter(p => have.has(pName(p).trim().toLowerCase())).length;
+    const n = replace ? src.parts.length : src.parts.length - dups;
+    prev.innerHTML = `Parts in <b>${esc(src.sku)}</b>:<ul>${src.parts.map(p => { const c = clonePart(p); return `<li class="${!replace && have.has(c.name.trim().toLowerCase()) ? 'dup' : ''}">${esc(c.name)}<small>${Math.max(1, +c.qty || 1)}× · ${c.type === 'fdm' ? 'FDM' : 'Resin'} · ${+c.yield || 1}/plate${c.printer ? ' · ' + esc((typeof MACHINE_LABELS !== 'undefined' && MACHINE_LABELS[c.printer]) || c.printer) : ''}</small></li>`; }).join('')}</ul>`
+      + (st.cur.length ? `<div class="cp-mode"><label><input type="radio" name="cp-m" value="add"${replace ? '' : ' checked'}> Add to the ${st.cur.length} part${st.cur.length === 1 ? '' : 's'} it has${dups && !replace ? ` (skips ${dups} already there)` : ''}</label><label><input type="radio" name="cp-m" value="replace"${replace ? ' checked' : ''}> Replace its parts</label></div>` : '');
+    go.disabled = n <= 0; go.textContent = n > 0 ? `Copy ${n} part${n === 1 ? '' : 's'}` : 'Nothing new to copy';
+  }
+  function open(target) {
+    if (!document.body.classList.contains('is-collin')) return;
+    close();
+    const lib = state.library[target];
+    st = { target, q: '', pick: null, mode: 'add', all: candidates(target), cur: lib && Array.isArray(lib.parts) ? lib.parts.filter(p => pName(p).trim()) : [] };
+    const name = (lib && lib.name) || ((state.orders || []).find(o => o.sku === target) || {}).item || '';
+    const ov = document.createElement('div'); ov.id = 'cp-ov';
+    ov.innerHTML = `<div class="cp-box" role="dialog" aria-label="Copy parts"><div class="cp-h"><div class="cp-t">Copy parts into ${esc(target)}</div><div class="cp-s">${esc(name)}${st.cur.length ? ` · has ${st.cur.length} part${st.cur.length === 1 ? '' : 's'} now` : ' · no parts yet'}</div>
+      <input type="search" class="search" placeholder="Search SKUs, names or part names…" autocomplete="off"></div>
+      <div class="cp-list"></div><div class="cp-prev"></div>
+      <div class="cp-f"><button class="btn btn-ghost" data-cp-x>Cancel</button><button class="btn btn-primary" data-cp-go disabled>Copy parts</button></div></div>`;
+    document.body.appendChild(ov);
+    ov.addEventListener('click', e => {
+      if (e.target === ov || e.target.closest('[data-cp-x]')) { close(); return; }
+      const it = e.target.closest('[data-cp]'); if (it) { st.pick = it.dataset.cp; draw(); return; }
+      if (e.target.closest('[data-cp-go]')) doCopy();
+    });
+    ov.addEventListener('change', e => { if (e.target.name === 'cp-m') { st.mode = e.target.value; draw(); } });
+    const si = ov.querySelector('.search'); si.addEventListener('input', () => { st.q = si.value; draw(); });
+    document.addEventListener('keydown', onKey, true);
+    draw(); setTimeout(() => si.focus(), 30);
+  }
+  function doCopy() {
+    if (!st || !st.pick) return;
+    const src = st.all.find(c => c.sku === st.pick); if (!src) return;
+    const target = st.target;
+    if (!state.library[target]) { const o = (state.orders || []).find(x => x.sku === target); state.library[target] = { name: o ? o.item : '', parts: [], notes: '' }; }
+    const lib = state.library[target]; if (!Array.isArray(lib.parts)) lib.parts = [];
+    const before = JSON.parse(JSON.stringify(lib.parts));
+    const have = new Set(lib.parts.map(p => pName(p).trim().toLowerCase()));
+    const add = src.parts.map(clonePart).filter(p => st.mode === 'replace' || !have.has(p.name.trim().toLowerCase()));
+    lib.parts = st.mode === 'replace' ? add : lib.parts.filter(p => pName(p).trim()).concat(add);
+    const n = add.length, from = src.sku;
+    close();
+    save(); try { _libOpen.add(target); } catch {} renderLibrary(); try { renderSidebarCounts(); } catch {}
+    undoBar(`Copied ${n} part${n === 1 ? '' : 's'} from ${from} into ${target}`, () => {
+      const l = state.library[target]; if (!l) return; l.parts = before; save(); renderLibrary(); try { renderSidebarCounts(); } catch {} toast(`${target} is back the way it was`);
+    });
+  }
+  function undoBar(msg, fn) {
+    const old = document.getElementById('cp-undo'); if (old) old.remove();
+    const b = document.createElement('div'); b.id = 'cp-undo'; b.innerHTML = `<span>${esc(msg)}</span><button>Undo</button>`;
+    document.body.appendChild(b);
+    const t = setTimeout(() => b.remove(), 8000);
+    b.querySelector('button').onclick = () => { clearTimeout(t); b.remove(); fn(); };
+  }
+  window.openCopyParts = open;
 })();
 </script>
 
