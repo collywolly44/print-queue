@@ -5547,7 +5547,7 @@ body.mode-mobile.is-collin .btn-done { min-height: 44px; padding: 6px 12px; font
 <!-- ============== BOOT: Gridiron logo animation (v1.180) ============== -->
 <style>
 #gl-boot { position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; background: radial-gradient(ellipse at 50% 42%, #1b1b1d 0%, #0b0b0c 45%, #030303 100%); font-family: Oswald, system-ui, sans-serif; transition: opacity .8s ease, transform .8s ease; -webkit-user-select: none; user-select: none; }
-#gl-boot.gl-out { opacity: 0; transform: scale(1.04); pointer-events: none; }
+#gl-boot.gl-out { opacity: 0; transform: scale(1.02); pointer-events: none; transition: opacity 1s ease, transform 1.2s ease; }
 #gl-boot .gl-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 44px 44px; -webkit-mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%); mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%); }
 #gl-boot canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #gl-boot .gl-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: max(3vmin, env(safe-area-inset-top)) 3vmin max(3vmin, env(safe-area-inset-bottom)); }
@@ -5670,13 +5670,13 @@ const easeOutBack = p => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 /* ---------- timeline (seconds) ---------- */
-const T = {
-  draw0: 0.25, draw1: 1.7,      // contour draw-on
-  print0: 1.15, print1: 3.0,    // layer-by-layer print, bottom → top
-  ignite: 3.15,                 // eyes light up
-  spin: 3.35,                   // gears kick in
-  word0: 3.7,                   // wordmark slams in
-  idle: 5.2
+const T = {                    // v1.189: same moves at normal speed, overlapped so the whole intro is ~2.8s
+  draw0: 0.05, draw1: 0.95,     // contour draw-on
+  print0: 0.4, print1: 1.55,    // layer-by-layer print, bottom → top
+  ignite: 1.6,                  // eyes light up
+  spin: 1.75,                   // gears kick in
+  word0: 1.75,                  // wordmark slams in
+  idle: 3.4
 };
 
 /* ---------- skull contours + fill ---------- */
@@ -5846,13 +5846,13 @@ function render(t) {
 
   // 5. wordmark
   letters.forEach((L, i) => {
-    const lp = prog(t, T.word0 + i * .06, T.word0 + i * .06 + .42);
+    const lp = prog(t, T.word0 + i * .05, T.word0 + i * .05 + .42);
     const e = easeOutBack(lp);
     const dy = (1 - e) * -90;
     const sc = lerp(1.8, 1, easeOutCubic(lp));
     L.g.setAttribute('opacity', clamp(lp * 3).toFixed(3));
     L.g.setAttribute('transform', `translate(${L.cx} ${L.y + dy}) scale(${sc.toFixed(3)}) translate(${-L.cx} ${-L.y})`);
-    const flash = 1 - prog(t, T.word0 + i * .06 + .3, T.word0 + i * .06 + .7);
+    const flash = 1 - prog(t, T.word0 + i * .05 + .3, T.word0 + i * .05 + .7);
     L.t.setAttribute('stroke-width', (lp > 0 ? 3 * flash : 0).toFixed(2));
     L.t.setAttribute('fill', flash > .5 && lp > .6 ? '#fff' : 'url(#gl-metal)');
     // idle glint: a light pass sweeps across letters every 7s
@@ -5861,7 +5861,7 @@ function render(t) {
       L.t.setAttribute('stroke-width', (gp > 0 && gp < .25 ? 2.5 * Math.sin(gp / .25 * Math.PI) : 0).toFixed(2));
     }
   });
-  const sp = easeOutCubic(prog(t, T.word0 + .55, T.word0 + 1.2));
+  const sp = easeOutCubic(prog(t, T.word0 + .45, T.word0 + 1.05));
   $('gl-sub').setAttribute('opacity', sp.toFixed(3));
   $('gl-subText').setAttribute('letter-spacing', lerp(60, 22, sp).toFixed(1));
   $('gl-barL').setAttribute('width', (150 * sp).toFixed(1)); $('gl-barL').setAttribute('x', (365 - 150 * sp).toFixed(1));
@@ -5880,8 +5880,8 @@ function render(t) {
 /* ---------- playback ---------- */
 let start = performance.now(), manual = null, raf = 0, stopped = false; const bootWall = Date.now();
 // ---- loading gate: ENTER shows once the app is ready AND at least MIN_SECONDS of the animation have played ----
-const MIN_SECONDS = 2.5;   // v1.188: half the time. When the bar is full AND the app is ready, it fades into the app
-const BOOT_SPEED = 2;      // the logo animation plays twice as fast
+const MIN_SECONDS = 2.9;   // the logo finishes at ~2.8s; when the bar is full AND the app is ready it fades into the app
+const BOOT_SPEED = 1;      // v1.189: real speed (1.188's 2× looked fast-forwarded)
 let appReady = false, enterAt = null, entering = false;
 let barP = 0;
 function barProgress(t) {   // fills over MIN_SECONDS; if the app is still loading it holds near the end until it's ready
@@ -5910,7 +5910,7 @@ function showEnter(t) {
 function doEnter() {
   if (entering || enterAt === null) return; entering = true;
   const box = document.getElementById('gl-boot'); box.classList.add('gl-out');
-  setTimeout(() => { stopped = true; cancelAnimationFrame(raf); try { box.remove(); } catch {} document.dispatchEvent(new Event('gl-boot-done')); }, 850);
+  setTimeout(() => { stopped = true; cancelAnimationFrame(raf); try { box.remove(); } catch {} document.dispatchEvent(new Event('gl-boot-done')); }, 1250);
 }
 function loop(now) {
   if (stopped) return;
@@ -6978,7 +6978,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 188;
+const APP_BUILD = 189;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
