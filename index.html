@@ -6999,7 +6999,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 194;
+const APP_BUILD = 195;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22786,7 +22786,7 @@ Rewrite it so it reads clearly:
   const MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const ymLabel = ym => ym ? MONL[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4) : '';
   const shortName = n => { try { return typeof _statsShortName === 'function' ? _statsShortName(n) : n; } catch { return n; } };
-  const hrs = m => m >= 60 ? (m / 60).toFixed(1) + ' h' : Math.round(m) + ' min';
+  const hrs = m => (m / 60 >= 10 ? (m / 60).toFixed(1) : (m / 60).toFixed(2)).replace(/\.?0+$/, '') + ' h';
 
   let C = { rates: { ...DEF_RATES }, parts: {}, notes: {} }, TOP = null, PNL = null, loaded = false, loading = null, loadErr = '';
   let q = '', showAll = false, shown = 50, open = new Set(), busy = false, deep = false, conv = [], built = false;
@@ -22948,7 +22948,7 @@ Rewrite it so it reads clearly:
     const need = sold.filter(r => !r.complete);
     // remember focus so typing → Tab → typing keeps working after a save redraws the list
     const ae = document.activeElement, fk = ae && ae.closest && ae.closest('[data-pk]') && ae.dataset.fld ? { pk: ae.closest('[data-pk]').dataset.pk, f: ae.dataset.fld, s: ae.selectionStart, e: ae.selectionEnd } : null;
-    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, and print minutes for FDM parts. A part shared by several products only needs its numbers once.</div></div>
+    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, and print hours for FDM parts. A part shared by several products only needs its numbers once.</div></div>
         <button class="filter-chip" id="ai-reload" title="Reload the sales data and saved numbers">↻</button></div>
       <div class="pc-kpis">
         <div class="pc-kpi"><b>${units.toLocaleString()}</b><span>Sold · ${esc(lmLabel)}</span></div>
@@ -23000,7 +23000,7 @@ Rewrite it so it reads clearly:
       <td data-l="Type"><span class="ai-ty ${type}">${isF ? 'FDM' : 'RESIN'}</span></td>
       <td class="r" data-l="Per product">${qty}×</td>
       <td class="r" data-l="Grams each"><input data-fld="grams" type="number" min="0" step="0.01" inputmode="decimal" value="${val(g)}" placeholder="g"${e && e.estimated ? ' class="est" title="An estimate — type the real number to replace it"' : ''}></td>
-      <td class="r" data-l="Print min each">${isF ? `<input data-fld="print_minutes" type="number" min="0" step="0.1" inputmode="decimal" value="${val(e && e.print_minutes)}" placeholder="min"${e && e.estimated ? ' class="est"' : ''}>` : '<span class="dim" title="Resin print time doesn’t change the cost">—</span>'}</td>
+      <td class="r" data-l="Print hours each">${isF ? `<input data-fld="print_minutes" type="number" min="0" step="0.01" inputmode="decimal" value="${val(e && num(e.print_minutes) / 60)}" placeholder="hrs" title="Print time for ONE part, in hours (e.g. 1.5 = 1 h 30 min)">` : '<span class="dim" title="Resin print time doesn’t change the cost">—</span>'}</td>
       <td class="r" data-l="Cost each" data-pcost>${e ? money(itemCost(e)) : '<span class="dim">—</span>'}</td>
       <td data-l="">${isF ? `<label class="ai-3mf" title="Fill in from a SLICED Bambu Studio .3mf (slice, then save the project)">📄 sliced .3mf<input type="file" accept=".3mf" data-ai-3mf hidden></label>` : ''}</td></tr>`;
   }
@@ -23008,7 +23008,7 @@ Rewrite it so it reads clearly:
     const use = partUse();
     let inner;
     if (r.parts.length) {
-      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print min each</th><th class="r">Cost each</th><th></th></tr></thead><tbody>
+      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print hours each</th><th class="r">Cost each</th><th></th></tr></thead><tbody>
         ${r.parts.map(x => partRow(x.name, x.type, x.qty, x.e, use[normItem(x.name)] || 1, x.name)).join('')}</tbody></table>`;
     } else {
       const e = hasNums(r.prodE) ? r.prodE : null, ty = e && e.type === 'resin' ? 'resin' : 'fdm';
@@ -23039,7 +23039,7 @@ Rewrite it so it reads clearly:
   function typed(tr) {
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
-    const g = gi && gi.value.trim() !== '' ? num(gi.value) : 0, m = mi && mi.value.trim() !== '' ? num(mi.value) : 0;
+    const g = gi && gi.value.trim() !== '' ? num(gi.value) : 0, m = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : 0;
     const prev = C.parts[normItem(name)], base = prev && !prev.estimated ? prev : {};
     draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, estimated: false };
     liveUpdate();
@@ -23051,7 +23051,7 @@ Rewrite it so it reads clearly:
     if (!fbOk()) { toast("Can't save right now — no connection.", 'error'); return; }
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
-    const grams = gi && gi.value.trim() !== '' ? num(gi.value) : null, mins = mi && mi.value.trim() !== '' ? num(mi.value) : null;
+    const grams = gi && gi.value.trim() !== '' ? num(gi.value) : null, mins = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : null;
     const prev = C.parts[normItem(name)], real = prev && !prev.estimated;
     try {
       if (grams === null && mins === null && !(real && (num(prev.hands_on_minutes) || num(prev.extra_cost)))) { if (prev) await forgetCost(name); }
@@ -23161,9 +23161,9 @@ Rewrite it so it reads clearly:
     const count = Math.max(1, pl.objects.filter(o => !SUPPORT_RE.test(o)).length || 1);
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     if (gi) gi.value = Math.round(pl.grams / count * 100) / 100;
-    if (mi) mi.value = Math.round(pl.secs / 60 / count * 10) / 10;
+    if (mi) mi.value = Math.round(pl.secs / 3600 / count * 100) / 100;
     await saveNums(tr);
-    toast(`Plate ${pl.index}: ${pl.grams} g, ${Math.round(pl.secs / 60)} min for ${count} — saved per part${plates.length > 1 ? ` (${plates.length} sliced plates in the file)` : ''}`);
+    toast(`Plate ${pl.index}: ${pl.grams} g, ${(pl.secs / 3600).toFixed(2)} h for ${count} — saved per part${plates.length > 1 ? ` (${plates.length} sliced plates in the file)` : ''}`);
   }
 
   // ---------- the AI's review ----------
