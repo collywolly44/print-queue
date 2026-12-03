@@ -5544,6 +5544,27 @@ body.mode-mobile.is-collin .btn-done { min-height: 44px; padding: 6px 12px; font
 </head>
 <body>
 
+<script>
+/* v1.193: older Top Sellers uploads saved each product under its NAME; newer ones use Weebly's Product Id (p1200).
+   The same product could show up twice (Sep–Oct on one row, Nov on another). Fold a name-saved row into the
+   Product-Id row with the same name. Used by the planner's Top Sellers, the AI page and the monthly merge. */
+window.pqDedupeTop = function (products) {
+  const isPid = k => /^p\d+$/.test(k || ''), norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const byName = new Map();
+  products.forEach(p => { if (isPid(p.k)) { const n = norm(p.n); if (n && !byName.has(n)) byName.set(n, p); } });
+  if (!byName.size) return products;
+  const out = [];
+  for (const p of products) {
+    const t = isPid(p.k) ? null : byName.get(norm(p.n));
+    if (!t) { out.push(p); continue; }
+    p.r.forEach((v, i) => { t.r[i] = Math.round(((Number(t.r[i]) || 0) + (Number(v) || 0)) * 100) / 100; });
+    p.q.forEach((v, i) => { t.q[i] = (Number(t.q[i]) || 0) + (Number(v) || 0); });
+    t.a = [...new Set([...(t.a || []), ...(p.a || [])])];
+    if (!t.sku && p.sku) t.sku = p.sku;
+  }
+  return out;
+};
+</script>
 <!-- ============== BOOT: Gridiron logo animation (v1.180) ============== -->
 <style>
 #gl-boot { position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; background: radial-gradient(ellipse at 50% 42%, #1b1b1d 0%, #0b0b0c 45%, #030303 100%); font-family: Oswald, system-ui, sans-serif; transition: opacity .8s ease, transform .8s ease; -webkit-user-select: none; user-select: none; }
@@ -6978,7 +6999,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 192;
+const APP_BUILD = 193;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -20471,7 +20492,7 @@ function finishDrag(drop) {
       if (!v) return null;
       const months = pArr(v.months).map(String);
       const products = pArr(v.products).filter(Boolean).map(p => ({ k: String(p.k || ''), n: String(p.n || ''), sku: String(p.sku || ''), a: pArr(p.a).map(String), r: months.map((_, k) => Number(pArr(p.r)[k]) || 0), q: months.map((_, k) => Number(pArr(p.q)[k]) || 0) }));
-      return months.length ? { months, products, from: String(v.from || ''), to: String(v.to || ''), orders: Number(v.orders) || 0, uploadedAt: v.uploadedAt || '', file: v.file || '' } : null;
+      return months.length ? { months, products: window.pqDedupeTop ? window.pqDedupeTop(products) : products, from: String(v.from || ''), to: String(v.to || ''), orders: Number(v.orders) || 0, uploadedAt: v.uploadedAt || '', file: v.file || '' } : null;
     }
     // v1.139: Collin can combine two rows that are really one product (e.g. re-listed under a new Weebly product)
     var topMerge = {};
@@ -20734,8 +20755,10 @@ function finishDrag(drop) {
       const kept = old ? old.months.filter(m => !nm.has(m) && idx[m] !== undefined) : [], replaced = old ? old.months.filter(m => nm.has(m)) : [];
       const gap = []; for (let i = 1; i < months.length; i++) { let [y, mo] = months[i - 1].split('-').map(Number); for (;;) { mo++; if (mo > 12) { mo = 1; y++; } const ym = `${y}-${String(mo).padStart(2, '0')}`; if (ym >= months[i]) break; gap.push(ym); } }
       const by = {};
+      const nn = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(), isPid = k => /^p\d+$/.test(k || ''), pidByName = new Map();
+      [...res.products, ...(old ? old.products : [])].forEach(p => { if (isPid(p.k) && !pidByName.has(nn(p.n))) pidByName.set(nn(p.n), p.k); });
       const add = (p, src, isNew) => {
-        const k = p.k || String(p.n).toLowerCase().slice(0, 80);
+        const k = (isPid(p.k) ? p.k : pidByName.get(nn(p.n))) || p.k || String(p.n).toLowerCase().slice(0, 80);   // v1.193: same product, saved by name before
         const x = by[k] || (by[k] = { k, n: p.n, sku: p.sku || '', a: [], r: months.map(() => 0), q: months.map(() => 0) });
         if (isNew) { x.n = p.n; if (p.sku) x.sku = p.sku; } else if (!x.sku) x.sku = p.sku || '';
         x.a = [...new Set([...x.a, ...(p.a || [])])];
@@ -22775,7 +22798,7 @@ Rewrite it so it reads clearly:
     if (!v) return null;
     const months = pArr(v.months).map(String);
     const products = pArr(v.products).filter(Boolean).map(p => ({ k: String(p.k || p.n || ''), n: String(p.n || ''), sku: String(p.sku || ''), a: pArr(p.a).map(String), r: months.map((_, i) => num(pArr(p.r)[i])), q: months.map((_, i) => num(pArr(p.q)[i])) }));
-    return months.length ? { months, products, to: String(v.to || '') } : null;
+    return months.length ? { months, products: window.pqDedupeTop ? window.pqDedupeTop(products) : products, to: String(v.to || '') } : null;
   }
   async function load(force) {
     if (!fbOk()) return;
