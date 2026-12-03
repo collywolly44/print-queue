@@ -6999,7 +6999,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 193;
+const APP_BUILD = 194;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22790,6 +22790,8 @@ Rewrite it so it reads clearly:
 
   let C = { rates: { ...DEF_RATES }, parts: {}, notes: {} }, TOP = null, PNL = null, loaded = false, loading = null, loadErr = '';
   let q = '', showAll = false, shown = 50, open = new Set(), busy = false, deep = false, conv = [], built = false;
+  let draft = {};   // v1.194: numbers being typed (not saved yet) — the profit updates as you type
+  const entry = name => { const k = normItem(name); return k in draft ? draft[k] : C.parts[k]; };
   let chat = []; try { chat = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]') || []; } catch { chat = []; }
   const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.slice(-30))); } catch {} };
 
@@ -22841,7 +22843,7 @@ Rewrite it so it reads clearly:
     if (e.type === 'resin') return (resinG(e) / 1000) * R.resin_per_kg + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
     return (num(e.grams) / 1000) * R.filament_per_kg + (num(e.print_minutes) / 60) * R.machine_per_hour + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
   }
-  const hasNums = e => !!e && (num(e.grams) > 0 || num(e.ml) > 0 || num(e.print_minutes) > 0 || num(e.extra_cost) > 0);
+  const hasNums = e => !!e && !e.estimated && (num(e.grams) > 0 || num(e.ml) > 0 || num(e.print_minutes) > 0 || num(e.extra_cost) > 0);
   let _useCount = null;
   function partUse() {   // how many products each part is in
     if (_useCount) return _useCount;
@@ -22864,19 +22866,20 @@ Rewrite it so it reads clearly:
         const name = typeof pp === 'string' ? pp : pp && pp.name; if (!name) continue;
         const qty = typeof pp === 'string' ? 1 : Math.max(1, Math.floor(num(pp.qty) || 1));
         const type = typeof pp === 'string' ? 'resin' : (pp.type === 'fdm' ? 'fdm' : 'resin');
-        const e = C.parts[normItem(name)]; total++;
+        const e = entry(name); total++;
         if (hasNums(e)) { known++; cost += qty * itemCost(e); printMin += qty * fdmMin(e); if (e.estimated) est = true; }
         parts.push({ name, qty, type, e: hasNums(e) ? e : null });
       }
       const prodKey = 'product: ' + (sku || p.n);
-      const prodE = parts.length ? null : (C.parts[normItem(prodKey)] || C.parts[normItem(p.n)] || (sku ? C.parts[normItem(sku)] : null));
+      const prodE = parts.length ? null : (entry(prodKey) || entry(p.n) || (sku ? entry(sku) : null));
       if (!parts.length && hasNums(prodE)) { cost = itemCost(prodE); printMin = fdmMin(prodE); known = total = 1; est = !!prodE.estimated; }
       const price = last.u ? last.r / last.u : y.u ? y.r / y.u : 0;
       const complete = total > 0 && known === total;
       const unitCost = complete ? cost + num(R.packaging_per_item) : null;
       const profitUnit = unitCost === null ? null : price * (1 - num(R.fee_percent) / 100) - unitCost;
       return { p, sku, lib, last, m3, y, price, parts, prodKey, prodE, known, total, est, complete, partial: !complete && known > 0 ? cost : null,
-        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin };
+        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin,
+        histProfit: unitCost === null ? null : y.r * (1 - num(R.fee_percent) / 100) - unitCost * y.u };   // v1.194: every month we have sales for
     }).filter(Boolean);
   }
 
@@ -22917,7 +22920,10 @@ Rewrite it so it reads clearly:
       if (t.dataset.fld) { saveNums(t.closest('[data-pk]')); return; }
       if (t.matches('[data-ai-3mf]')) { const f = t.files && t.files[0]; const row = t.closest('[data-pk]'); t.value = ''; if (f) from3mf(f, row); }
     });
-    body.addEventListener('input', e => { if (e.target.id === 'ai-search') { q = e.target.value; shown = 50; drawList(true); } });
+    body.addEventListener('input', e => {
+      if (e.target.id === 'ai-search') { q = e.target.value; shown = 50; drawList(true); return; }
+      if (e.target.dataset.fld) { const tr = e.target.closest('[data-pk]'); if (tr) typed(tr); }
+    });
     drawChat();
   }
   function draw() {
@@ -22939,8 +22945,7 @@ Rewrite it so it reads clearly:
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) list = list.filter(r => { const h = (r.p.n + ' ' + (r.sku || '') + ' ' + r.p.sku + ' ' + r.parts.map(x => x.name).join(' ')).toLowerCase(); return words.every(w => h.includes(w)); });
     const sold = all.filter(r => r.last.u > 0), units = sold.reduce((t, r) => t + r.last.u, 0), rev = sold.reduce((t, r) => t + r.last.r, 0);
-    const costed = sold.filter(r => r.complete), need = sold.filter(r => !r.complete);
-    const prof = costed.reduce((t, r) => t + r.profitUnit * r.last.u, 0);
+    const need = sold.filter(r => !r.complete);
     // remember focus so typing → Tab → typing keeps working after a save redraws the list
     const ae = document.activeElement, fk = ae && ae.closest && ae.closest('[data-pk]') && ae.dataset.fld ? { pk: ae.closest('[data-pk]').dataset.pk, f: ae.dataset.fld, s: ae.selectionStart, e: ae.selectionEnd } : null;
     const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, and print minutes for FDM parts. A part shared by several products only needs its numbers once.</div></div>
@@ -22948,8 +22953,8 @@ Rewrite it so it reads clearly:
       <div class="pc-kpis">
         <div class="pc-kpi"><b>${units.toLocaleString()}</b><span>Sold · ${esc(lmLabel)}</span></div>
         <div class="pc-kpi"><b>${money0(rev)}</b><span>Product sales · ${esc(lmLabel)}</span></div>
-        <div class="pc-kpi good"><b>${costed.length ? money0(prof) : '—'}</b><span>Est. profit (${costed.length} costed)</span></div>
-        <div class="pc-kpi warn"><b>${need.length}</b><span>Need part numbers</span></div></div>
+        ${profKpi(all)}
+        <div class="pc-kpi warn" data-kpi="need"><b>${need.length}</b><span>Need part numbers</span></div></div>
       <details class="pc-saved-list"><summary>Shop rates (used for every cost)</summary>
         <div class="pc-rates">${Object.keys(DEF_RATES).map(k => `<label>${RATE_LABEL[k]}<input type="number" step="0.01" min="0" data-ai-rate="${k}" value="${C.rates[k]}"></label>`).join('')}</div></details>`;
     const tools = `<div class="ai-tools"><input type="search" class="search" id="ai-search" placeholder="Search products or parts…" value="${esc(q)}" autocomplete="off">
@@ -22965,20 +22970,26 @@ Rewrite it so it reads clearly:
     body.querySelector('#ai-reload').onclick = () => load(true);
     if (fk) { const inp = body.querySelector(`[data-pk="${CSS.escape(fk.pk)}"] [data-fld="${fk.f}"]`); if (inp) { inp.focus(); try { inp.setSelectionRange(fk.s, fk.e); } catch {} } }
   }
+  const histLabel = () => { const ms = TOP.months, a = ms[0], b = ms[ms.length - 1], m = x => MONL[+x.slice(5, 7) - 1].slice(0, 3); return a === b ? ymLabel(a) : a.slice(0, 4) === b.slice(0, 4) ? `${m(a)} – ${m(b)} ${b.slice(0, 4)}` : `${m(a)} ${a.slice(0, 4)} – ${m(b)} ${b.slice(0, 4)}`; };
+  function profKpi(all) {
+    const done = all.filter(r => r.histProfit !== null), p = done.reduce((t, r) => t + r.histProfit, 0), rev = done.reduce((t, r) => t + r.y.r, 0);
+    return `<div class="pc-kpi good" data-kpi="prof"><b>${done.length ? money0(p) : '—'}</b><span title="${done.length} product${done.length === 1 ? '' : 's'} costed · ${money0(rev)} of their sales">Profit · ${esc(histLabel())} · ${done.length} costed</span></div>`;
+  }
   function rowHTML(r, i) {
     const key = r.p.k, isOpen = open.has(key);
+    return `<div class="ai-row${isOpen ? ' open' : ''}" data-key="${esc(key)}" data-rank="${r.last.u > 0 ? i + 1 : ''}"><button class="ai-rh" data-ai-open="${esc(key)}" aria-expanded="${isOpen}">${headInner(r, r.last.u > 0 ? i + 1 : '')}</button>${isOpen ? bodyHTML(r) : ''}</div>`;
+  }
+  function headInner(r, rank) {
     const tag = r.complete ? (r.est ? '<span class="pc-tag est">estimate</span>' : '') : `<span class="pc-tag need">${r.total ? `${r.known}/${r.total} parts` : 'no parts list'}</span>`;
     const cost = r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? `≥ ${money(r.partial)}` : '—';
-    const head = `<button class="ai-rh" data-ai-open="${esc(key)}" aria-expanded="${isOpen}">
-        <span class="ai-rk">${r.last.u > 0 ? i + 1 : '·'}</span>
+    return `<span class="ai-rk">${rank || '·'}</span>
         <span class="ai-nm" title="${esc(r.p.n)}">${esc(shortName(r.p.n))}${tag}<small>${esc(r.sku ? 'SKU ' + r.sku : r.p.sku ? 'SKU ' + r.p.sku + ' · not in Products' : 'not matched to a product')}${r.total ? ' · ' + r.total + ' part' + (r.total === 1 ? '' : 's') : ''}</small></span>
         <span class="ai-n">${r.last.u.toLocaleString()}<small>${r.m3.u.toLocaleString()} in 3 mo</small></span>
         <span class="ai-n opt">${money0(r.last.r)}</span>
         <span class="ai-n opt">${r.price ? money(r.price) : '—'}</span>
         <span class="ai-n opt ${r.unitCost === null ? 'dim' : ''}">${cost}</span>
         <span class="ai-n ${r.profitUnit === null ? 'dim' : r.profitUnit < 0 ? 'neg' : 'pos'}">${r.profitUnit !== null ? money(r.profitUnit) : '—'}${r.margin !== null ? `<small>${Math.round(r.margin * 100)}% margin</small>` : ''}</span>
-        <span class="ai-cv">▸</span></button>`;
-    return `<div class="ai-row${isOpen ? ' open' : ''}">${head}${isOpen ? bodyHTML(r) : ''}</div>`;
+        <span class="ai-cv">▸</span>`;
   }
   const val = v => v === undefined || v === null || v === '' || !num(v) ? '' : String(Math.round(num(v) * 100) / 100);
   function partRow(name, type, qty, e, uses, pk) {
@@ -22990,7 +23001,7 @@ Rewrite it so it reads clearly:
       <td class="r" data-l="Per product">${qty}×</td>
       <td class="r" data-l="Grams each"><input data-fld="grams" type="number" min="0" step="0.01" inputmode="decimal" value="${val(g)}" placeholder="g"${e && e.estimated ? ' class="est" title="An estimate — type the real number to replace it"' : ''}></td>
       <td class="r" data-l="Print min each">${isF ? `<input data-fld="print_minutes" type="number" min="0" step="0.1" inputmode="decimal" value="${val(e && e.print_minutes)}" placeholder="min"${e && e.estimated ? ' class="est"' : ''}>` : '<span class="dim" title="Resin print time doesn’t change the cost">—</span>'}</td>
-      <td class="r" data-l="Cost each">${e ? money(itemCost(e)) : '<span class="dim">—</span>'}</td>
+      <td class="r" data-l="Cost each" data-pcost>${e ? money(itemCost(e)) : '<span class="dim">—</span>'}</td>
       <td data-l="">${isF ? `<label class="ai-3mf" title="Fill in from a SLICED Bambu Studio .3mf (slice, then save the project)">📄 sliced .3mf<input type="file" accept=".3mf" data-ai-3mf hidden></label>` : ''}</td></tr>`;
   }
   function bodyHTML(r) {
@@ -23004,11 +23015,34 @@ Rewrite it so it reads clearly:
       inner = `<div class="ai-note">${r.sku ? `<b>${esc(r.sku)}</b> has no parts list yet` : 'This product isn’t matched to anything on the Products page'} — add its parts on the <b>Products</b> page, or put in numbers for the whole product here:</div>
         <table class="ai-pt"><tbody>${partRow('Whole product', ty, 1, e, 1, r.prodKey)}</tbody></table>`;
     }
-    const sum = `<div class="ai-sum"><span>Cost to make <b>${r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? '≥ ' + money(r.partial) : '—'}</b>${num(C.rates.packaging_per_item) && r.unitCost !== null ? ' (incl. packing)' : ''}</span>
+    return `<div class="ai-body">${inner}${sumHTML(r)}</div>`;
+  }
+  function sumHTML(r) {
+    return `<div class="ai-sum"><span>Cost to make <b>${r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? '≥ ' + money(r.partial) : '—'}</b>${num(C.rates.packaging_per_item) && r.unitCost !== null ? ' (incl. packing)' : ''}</span>
       <span>FDM print time <b>${r.printMin ? hrs(r.printMin) : '—'}</b></span>
       <span>Sold <b>${r.last.u}</b> last month · <b>${r.y.u}</b> in ${TOP.months.length} months</span>
-      ${r.profitUnit !== null ? `<span>Profit each <b>${money(r.profitUnit)}</b> after the ${num(C.rates.fee_percent)}% card fee</span>` : r.total ? `<span>${r.total - r.known} part${r.total - r.known === 1 ? '' : 's'} still need numbers</span>` : ''}</div>`;
-    return `<div class="ai-body">${inner}${sum}</div>`;
+      ${r.profitUnit !== null ? `<span>Profit each <b>${money(r.profitUnit)}</b> after the ${num(C.rates.fee_percent)}% card fee</span><span>Profit ${esc(histLabel())} <b>${money0(r.histProfit)}</b></span>` : r.total ? `<span>${r.total - r.known} part${r.total - r.known === 1 ? '' : 's'} still need numbers</span>` : ''}</div>`;
+  }
+  // v1.194: while typing, refresh the numbers in place (inputs aren't redrawn, so the cursor stays put)
+  function liveUpdate() {
+    const body = document.getElementById('ai-prod-body'); if (!body || !TOP) return;
+    const all = rows(), byK = new Map(all.map(r => [r.p.k, r]));
+    const pk = body.querySelector('[data-kpi="prof"]'); if (pk) pk.outerHTML = profKpi(all);
+    const nk = body.querySelector('[data-kpi="need"] b'); if (nk) nk.textContent = all.filter(r => r.last.u > 0 && !r.complete).length;
+    body.querySelectorAll('.ai-row[data-key]').forEach(row => {
+      const r = byK.get(row.dataset.key); if (!r) return;
+      const h = row.querySelector(':scope > .ai-rh'); if (h) h.innerHTML = headInner(r, row.dataset.rank);
+      const sm = row.querySelector('.ai-sum'); if (sm) sm.outerHTML = sumHTML(r);
+      row.querySelectorAll('tr[data-pk]').forEach(tr => { const c = tr.querySelector('[data-pcost]'), e = entry(tr.dataset.pk); if (c) c.innerHTML = hasNums(e) ? money(itemCost(e)) : '<span class="dim">—</span>'; });
+    });
+  }
+  function typed(tr) {
+    const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
+    const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
+    const g = gi && gi.value.trim() !== '' ? num(gi.value) : 0, m = mi && mi.value.trim() !== '' ? num(mi.value) : 0;
+    const prev = C.parts[normItem(name)], base = prev && !prev.estimated ? prev : {};
+    draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, estimated: false };
+    liveUpdate();
   }
 
   // ---------- saving numbers ----------
@@ -23018,14 +23052,15 @@ Rewrite it so it reads clearly:
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     const grams = gi && gi.value.trim() !== '' ? num(gi.value) : null, mins = mi && mi.value.trim() !== '' ? num(mi.value) : null;
-    const prev = C.parts[normItem(name)];
+    const prev = C.parts[normItem(name)], real = prev && !prev.estimated;
     try {
-      if (grams === null && mins === null && !(prev && (num(prev.hands_on_minutes) || num(prev.extra_cost)))) { if (prev) await forgetCost(name); }
+      if (grams === null && mins === null && !(real && (num(prev.hands_on_minutes) || num(prev.extra_cost)))) { if (prev) await forgetCost(name); }
       else {
         const a = { item: name, level: name.startsWith('product: ') ? 'product' : 'part', type, grams: grams === null ? 0 : grams, print_minutes: type === 'fdm' ? (mins === null ? 0 : mins) : undefined, note: 'typed on the AI page' };
         if (prev && prev.ml && type === 'resin') a.ml = 0;
         await saveCost(a);
       }
+      delete draft[normItem(name)];
       drawList();
     } catch (e) { console.warn('AI page save', e); toast("Couldn't save — check the connection.", 'error'); }
   }
@@ -23040,7 +23075,7 @@ Rewrite it so it reads clearly:
     for (const k of ['grams', 'ml', 'print_minutes', 'hands_on_minutes', 'extra_cost']) if (a[k] !== undefined && a[k] !== null && isFinite(Number(a[k]))) e[k] = Math.round(Number(a[k]) * 100) / 100;
     if (a.note) e.note = String(a.note).slice(0, 300);
     const prev = C.parts[normItem(item)];
-    const merged = prev ? { ...prev, ...e } : e;
+    const merged = prev && !prev.estimated ? { ...prev, ...e } : e;   // v1.194: an old AI estimate is replaced, not merged
     delete merged.estimated;
     if (merged.type === 'resin') delete merged.print_minutes;
     await window._fb.set(ref(COST + '/parts/' + fbEncodeKey(normItem(item))), merged);
