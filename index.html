@@ -6999,7 +6999,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 195;
+const APP_BUILD = 197;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22744,6 +22744,13 @@ Rewrite it so it reads clearly:
 .ai-sum b { color: var(--ink); font-family: 'JetBrains Mono', monospace; }
 .ai-note { font-size: 12.5px; color: var(--ink-dim); margin-top: 8px; line-height: 1.45; }
 .ai-more { text-align: center; padding: 10px; }
+.ai-shop { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: flex-end; margin: 0 0 12px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.ai-shop-t { font-weight: 700; font-size: 13px; color: var(--ink); align-self: center; }
+.ai-shop label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .07em; }
+.ai-shop input { width: 90px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: 13px 'JetBrains Mono', monospace; }
+.ai-shop label:nth-of-type(3) input { width: 120px; }
+.ai-shop-c { flex: 1 1 100%; font-size: 12.5px; color: var(--ink-dim); line-height: 1.45; }
+.ai-shop-c b { color: var(--ink); font-family: 'JetBrains Mono', monospace; }
 .ai-rv { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .ai-rv .btn-primary { font-weight: 700; }
 .ai-rv label { font-size: 12px; color: var(--ink-faint); display: inline-flex; gap: 6px; align-items: center; margin-left: auto; }
@@ -22790,6 +22797,7 @@ Rewrite it so it reads clearly:
 
   let C = { rates: { ...DEF_RATES }, parts: {}, notes: {} }, TOP = null, PNL = null, loaded = false, loading = null, loadErr = '';
   let q = '', showAll = false, shown = 50, open = new Set(), busy = false, deep = false, conv = [], built = false;
+  let SHOP = { fdm: 0, resin: 0, hours: 24 };
   let draft = {};   // v1.194: numbers being typed (not saved yet) — the profit updates as you type
   const entry = name => { const k = normItem(name); return k in draft ? draft[k] : C.parts[k]; };
   let chat = []; try { chat = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]') || []; } catch { chat = []; }
@@ -22809,9 +22817,10 @@ Rewrite it so it reads clearly:
       try {
         const g = p => window._fb.get(ref(p)).then(s => s && s.val ? s.val() : null);
         const [t, c, pl] = await Promise.all([g(TOPP), g(COST), g(PNLP).catch(() => null)]);
-        TOP = normTopData(t); PNL = pl;
+        TOP = normTopData(t); PNL = pl; draft = {};
         const cv = c || {};
         C = { rates: { ...DEF_RATES }, parts: {}, notes: cv.notes || {} };
+        SHOP = { fdm: num(cv.shop && cv.shop.fdm), resin: num(cv.shop && cv.shop.resin), hours: cv.shop && cv.shop.hours != null ? num(cv.shop.hours) : 24 };
         for (const k of Object.keys(DEF_RATES)) if (cv.rates && cv.rates[k] !== undefined && cv.rates[k] !== null) C.rates[k] = num(cv.rates[k]);
         if (cv.rates && cv.rates.resin_per_kg == null && cv.rates.resin_per_liter != null) C.rates.resin_per_kg = Math.round(num(cv.rates.resin_per_liter) / 1.1 * 100) / 100;
         for (const v of Object.values(cv.parts || {})) if (v && v.item) C.parts[normItem(v.item)] = v;
@@ -22843,7 +22852,7 @@ Rewrite it so it reads clearly:
     if (e.type === 'resin') return (resinG(e) / 1000) * R.resin_per_kg + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
     return (num(e.grams) / 1000) * R.filament_per_kg + (num(e.print_minutes) / 60) * R.machine_per_hour + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
   }
-  const hasNums = e => !!e && !e.estimated && (num(e.grams) > 0 || num(e.ml) > 0 || num(e.print_minutes) > 0 || num(e.extra_cost) > 0);
+  const hasNums = e => !!e && !e.estimated && (num(e.grams) > 0 || num(e.ml) > 0 || num(e.print_minutes) > 0 || num(e.hands_on_minutes) > 0 || num(e.extra_cost) > 0);
   let _useCount = null;
   function partUse() {   // how many products each part is in
     if (_useCount) return _useCount;
@@ -22861,24 +22870,24 @@ Rewrite it so it reads clearly:
       const m3 = sumR(lm - 2, lm), y = sumR(0, ms.length - 1);
       if (y.u <= 0 && last.u <= 0) return null;
       const sku = matchSku(p, idx), lib = sku ? state.library[sku] : null;
-      const parts = []; let cost = 0, known = 0, total = 0, est = false, printMin = 0;
+      const parts = []; let cost = 0, known = 0, total = 0, est = false, printMin = 0, laborMin = 0;
       if (lib && Array.isArray(lib.parts)) for (const pp of lib.parts) {
         const name = typeof pp === 'string' ? pp : pp && pp.name; if (!name) continue;
         const qty = typeof pp === 'string' ? 1 : Math.max(1, Math.floor(num(pp.qty) || 1));
         const type = typeof pp === 'string' ? 'resin' : (pp.type === 'fdm' ? 'fdm' : 'resin');
         const e = entry(name); total++;
-        if (hasNums(e)) { known++; cost += qty * itemCost(e); printMin += qty * fdmMin(e); if (e.estimated) est = true; }
+        if (hasNums(e)) { known++; cost += qty * itemCost(e); printMin += qty * fdmMin(e); laborMin += qty * num(e.hands_on_minutes); if (e.estimated) est = true; }
         parts.push({ name, qty, type, e: hasNums(e) ? e : null });
       }
       const prodKey = 'product: ' + (sku || p.n);
       const prodE = parts.length ? null : (entry(prodKey) || entry(p.n) || (sku ? entry(sku) : null));
-      if (!parts.length && hasNums(prodE)) { cost = itemCost(prodE); printMin = fdmMin(prodE); known = total = 1; est = !!prodE.estimated; }
+      if (!parts.length && hasNums(prodE)) { cost = itemCost(prodE); printMin = fdmMin(prodE); laborMin = num(prodE.hands_on_minutes); known = total = 1; est = !!prodE.estimated; }
       const price = last.u ? last.r / last.u : y.u ? y.r / y.u : 0;
       const complete = total > 0 && known === total;
       const unitCost = complete ? cost + num(R.packaging_per_item) : null;
       const profitUnit = unitCost === null ? null : price * (1 - num(R.fee_percent) / 100) - unitCost;
       return { p, sku, lib, last, m3, y, price, parts, prodKey, prodE, known, total, est, complete, partial: !complete && known > 0 ? cost : null,
-        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin,
+        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin, laborMin,
         histProfit: unitCost === null ? null : y.r * (1 - num(R.fee_percent) / 100) - unitCost * y.u };   // v1.194: every month we have sales for
     }).filter(Boolean);
   }
@@ -22916,13 +22925,14 @@ Rewrite it so it reads clearly:
     body.addEventListener('change', e => {
       const t = e.target;
       if (t.id === 'ai-all') { showAll = t.checked; shown = 50; drawList(); return; }
+      if (t.dataset.shop) { readShop(body); saveShop(); liveUpdate(); return; }
       if (t.dataset.aiRate) { setRates({ [t.dataset.aiRate]: num(t.value) }).then(() => { toast('Saved'); drawList(); }).catch(() => toast("Couldn't save — check the connection.", 'error')); return; }
       if (t.dataset.fld) { saveNums(t.closest('[data-pk]')); return; }
-      if (t.matches('[data-ai-3mf]')) { const f = t.files && t.files[0]; const row = t.closest('[data-pk]'); t.value = ''; if (f) from3mf(f, row); }
     });
     body.addEventListener('input', e => {
       if (e.target.id === 'ai-search') { q = e.target.value; shown = 50; drawList(true); return; }
-      if (e.target.dataset.fld) { const tr = e.target.closest('[data-pk]'); if (tr) typed(tr); }
+      if (e.target.dataset.fld) { const tr = e.target.closest('[data-pk]'); if (tr) typed(tr); return; }
+      if (e.target.dataset.shop) { readShop(body); liveUpdate(); }
     });
     drawChat();
   }
@@ -22948,13 +22958,14 @@ Rewrite it so it reads clearly:
     const need = sold.filter(r => !r.complete);
     // remember focus so typing → Tab → typing keeps working after a save redraws the list
     const ae = document.activeElement, fk = ae && ae.closest && ae.closest('[data-pk]') && ae.dataset.fld ? { pk: ae.closest('[data-pk]').dataset.pk, f: ae.dataset.fld, s: ae.selectionStart, e: ae.selectionEnd } : null;
-    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, and print hours for FDM parts. A part shared by several products only needs its numbers once.</div></div>
+    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, print hours for FDM parts, and hands-on labor hours. A part shared by several products only needs its numbers once.</div></div>
         <button class="filter-chip" id="ai-reload" title="Reload the sales data and saved numbers">↻</button></div>
       <div class="pc-kpis">
         <div class="pc-kpi"><b>${units.toLocaleString()}</b><span>Sold · ${esc(lmLabel)}</span></div>
         <div class="pc-kpi"><b>${money0(rev)}</b><span>Product sales · ${esc(lmLabel)}</span></div>
         ${profKpi(all)}
         <div class="pc-kpi warn" data-kpi="need"><b>${need.length}</b><span>Need part numbers</span></div></div>
+      ${shopHTML(all)}
       <details class="pc-saved-list"><summary>Shop rates (used for every cost)</summary>
         <div class="pc-rates">${Object.keys(DEF_RATES).map(k => `<label>${RATE_LABEL[k]}<input type="number" step="0.01" min="0" data-ai-rate="${k}" value="${C.rates[k]}"></label>`).join('')}</div></details>`;
     const tools = `<div class="ai-tools"><input type="search" class="search" id="ai-search" placeholder="Search products or parts…" value="${esc(q)}" autocomplete="off">
@@ -22971,6 +22982,35 @@ Rewrite it so it reads clearly:
     if (fk) { const inp = body.querySelector(`[data-pk="${CSS.escape(fk.pk)}"] [data-fld="${fk.f}"]`); if (inp) { inp.focus(); try { inp.setSelectionRange(fk.s, fk.e); } catch {} } }
   }
   const histLabel = () => { const ms = TOP.months, a = ms[0], b = ms[ms.length - 1], m = x => MONL[+x.slice(5, 7) - 1].slice(0, 3); return a === b ? ymLabel(a) : a.slice(0, 4) === b.slice(0, 4) ? `${m(a)} – ${m(b)} ${b.slice(0, 4)}` : `${m(a)} ${a.slice(0, 4)} – ${m(b)} ${b.slice(0, 4)}`; };
+  // ---- printers: capacity vs. the FDM hours last month's sales needed
+  function capacity(all) {
+    const lm = lastMonthIdx(), ym = TOP.months[lm], days = new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate();
+    const cap = SHOP.fdm * Math.min(24, Math.max(0, SHOP.hours)) * days;
+    const sold = all.filter(r => r.last.u > 0), timed = sold.filter(r => r.printMin > 0);
+    const need = timed.reduce((t, r) => t + r.last.u * r.printMin / 60, 0);
+    const salesAll = sold.reduce((t, r) => t + r.last.r, 0), salesTimed = timed.reduce((t, r) => t + r.last.r, 0);
+    return { ym, days, cap, need, timed: timed.length, cover: salesAll ? salesTimed / salesAll : 0 };
+  }
+  function capLine(all) {
+    const c = capacity(all), m = MONL[+c.ym.slice(5, 7) - 1];
+    if (!SHOP.fdm) return 'Enter how many FDM printers are running to see how busy they are.';
+    const capS = `${SHOP.fdm} FDM printer${SHOP.fdm === 1 ? '' : 's'} × ${SHOP.hours} h × ${c.days} days = <b>${Math.round(c.cap).toLocaleString()} h</b> of printing in ${m}`;
+    if (!c.timed) return capS + ' · add print hours to parts to see how much of it the sales use.';
+    return `${capS} · ${m}'s sales needed <b>${Math.round(c.need).toLocaleString()} h</b> (<b>${c.cap ? Math.round(c.need / c.cap * 100) : 0}%</b>) — from the ${c.timed} product${c.timed === 1 ? '' : 's'} with print hours filled in, ${Math.round(c.cover * 100)}% of ${m}'s sales`;
+  }
+  function shopHTML(all) {
+    return `<div class="ai-shop"><span class="ai-shop-t">Operational printers</span>
+      <label>FDM<input type="number" min="0" step="1" inputmode="numeric" data-shop="fdm" value="${SHOP.fdm || ''}" placeholder="0"></label>
+      <label>Resin<input type="number" min="0" step="1" inputmode="numeric" data-shop="resin" value="${SHOP.resin || ''}" placeholder="0"></label>
+      <label>Hours a day they run<input type="number" min="0" max="24" step="0.5" inputmode="decimal" data-shop="hours" value="${SHOP.hours}"></label>
+      <div class="ai-shop-c" data-cap>${capLine(all)}</div></div>`;
+  }
+  function readShop(body) { body.querySelectorAll('[data-shop]').forEach(i => { const v = i.value.trim() === '' ? 0 : num(i.value); SHOP[i.dataset.shop] = i.dataset.shop === 'hours' ? Math.min(24, Math.max(0, v)) : Math.max(0, Math.floor(v)); }); }
+  async function saveShop() {
+    if (!fbOk()) { toast("Can't save right now — no connection.", 'error'); return; }
+    try { await window._fb.set(ref(COST + '/shop'), { fdm: SHOP.fdm, resin: SHOP.resin, hours: SHOP.hours, at: new Date().toISOString() }); toast('Saved'); }
+    catch (e) { console.warn('printers save', e); toast("Couldn't save — check the connection.", 'error'); }
+  }
   function profKpi(all) {
     const done = all.filter(r => r.histProfit !== null), p = done.reduce((t, r) => t + r.histProfit, 0), rev = done.reduce((t, r) => t + r.y.r, 0);
     return `<div class="pc-kpi good" data-kpi="prof"><b>${done.length ? money0(p) : '—'}</b><span title="${done.length} product${done.length === 1 ? '' : 's'} costed · ${money0(rev)} of their sales">Profit · ${esc(histLabel())} · ${done.length} costed</span></div>`;
@@ -23001,14 +23041,15 @@ Rewrite it so it reads clearly:
       <td class="r" data-l="Per product">${qty}×</td>
       <td class="r" data-l="Grams each"><input data-fld="grams" type="number" min="0" step="0.01" inputmode="decimal" value="${val(g)}" placeholder="g"${e && e.estimated ? ' class="est" title="An estimate — type the real number to replace it"' : ''}></td>
       <td class="r" data-l="Print hours each">${isF ? `<input data-fld="print_minutes" type="number" min="0" step="0.01" inputmode="decimal" value="${val(e && num(e.print_minutes) / 60)}" placeholder="hrs" title="Print time for ONE part, in hours (e.g. 1.5 = 1 h 30 min)">` : '<span class="dim" title="Resin print time doesn’t change the cost">—</span>'}</td>
+      <td class="r" data-l="Labor hours each"><input data-fld="hands_on_minutes" type="number" min="0" step="0.01" inputmode="decimal" value="${val(e && num(e.hands_on_minutes) / 60)}" placeholder="hrs" title="Hands-on time for ONE part, in hours — support removal, cleanup, curing, paint, assembly"></td>
       <td class="r" data-l="Cost each" data-pcost>${e ? money(itemCost(e)) : '<span class="dim">—</span>'}</td>
-      <td data-l="">${isF ? `<label class="ai-3mf" title="Fill in from a SLICED Bambu Studio .3mf (slice, then save the project)">📄 sliced .3mf<input type="file" accept=".3mf" data-ai-3mf hidden></label>` : ''}</td></tr>`;
+    </tr>`;
   }
   function bodyHTML(r) {
     const use = partUse();
     let inner;
     if (r.parts.length) {
-      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print hours each</th><th class="r">Cost each</th><th></th></tr></thead><tbody>
+      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print hours each</th><th class="r">Labor hours each</th><th class="r">Cost each</th></tr></thead><tbody>
         ${r.parts.map(x => partRow(x.name, x.type, x.qty, x.e, use[normItem(x.name)] || 1, x.name)).join('')}</tbody></table>`;
     } else {
       const e = hasNums(r.prodE) ? r.prodE : null, ty = e && e.type === 'resin' ? 'resin' : 'fdm';
@@ -23020,6 +23061,7 @@ Rewrite it so it reads clearly:
   function sumHTML(r) {
     return `<div class="ai-sum"><span>Cost to make <b>${r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? '≥ ' + money(r.partial) : '—'}</b>${num(C.rates.packaging_per_item) && r.unitCost !== null ? ' (incl. packing)' : ''}</span>
       <span>FDM print time <b>${r.printMin ? hrs(r.printMin) : '—'}</b></span>
+      <span>Labor <b>${r.laborMin ? hrs(r.laborMin) : '—'}</b>${r.laborMin && !num(C.rates.labor_per_hour) ? ' <span class="pc-tag est" title="Open Shop rates above and set Labor $/hr">labor rate is $0</span>' : ''}</span>
       <span>Sold <b>${r.last.u}</b> last month · <b>${r.y.u}</b> in ${TOP.months.length} months</span>
       ${r.profitUnit !== null ? `<span>Profit each <b>${money(r.profitUnit)}</b> after the ${num(C.rates.fee_percent)}% card fee</span><span>Profit ${esc(histLabel())} <b>${money0(r.histProfit)}</b></span>` : r.total ? `<span>${r.total - r.known} part${r.total - r.known === 1 ? '' : 's'} still need numbers</span>` : ''}</div>`;
   }
@@ -23028,6 +23070,7 @@ Rewrite it so it reads clearly:
     const body = document.getElementById('ai-prod-body'); if (!body || !TOP) return;
     const all = rows(), byK = new Map(all.map(r => [r.p.k, r]));
     const pk = body.querySelector('[data-kpi="prof"]'); if (pk) pk.outerHTML = profKpi(all);
+    const cl = body.querySelector('[data-cap]'); if (cl) cl.innerHTML = capLine(all);
     const nk = body.querySelector('[data-kpi="need"] b'); if (nk) nk.textContent = all.filter(r => r.last.u > 0 && !r.complete).length;
     body.querySelectorAll('.ai-row[data-key]').forEach(row => {
       const r = byK.get(row.dataset.key); if (!r) return;
@@ -23040,8 +23083,9 @@ Rewrite it so it reads clearly:
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     const g = gi && gi.value.trim() !== '' ? num(gi.value) : 0, m = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : 0;
+    const li = tr.querySelector('[data-fld="hands_on_minutes"]'), l = li && li.value.trim() !== '' ? num(li.value) * 60 : 0;
     const prev = C.parts[normItem(name)], base = prev && !prev.estimated ? prev : {};
-    draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, estimated: false };
+    draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, hands_on_minutes: l, estimated: false };
     liveUpdate();
   }
 
@@ -23052,16 +23096,17 @@ Rewrite it so it reads clearly:
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     const grams = gi && gi.value.trim() !== '' ? num(gi.value) : null, mins = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : null;
+    const li = tr.querySelector('[data-fld="hands_on_minutes"]'), labor = li && li.value.trim() !== '' ? num(li.value) * 60 : null;
     const prev = C.parts[normItem(name)], real = prev && !prev.estimated;
     try {
-      if (grams === null && mins === null && !(real && (num(prev.hands_on_minutes) || num(prev.extra_cost)))) { if (prev) await forgetCost(name); }
+      if (grams === null && mins === null && labor === null && !(real && num(prev.extra_cost))) { if (prev) await forgetCost(name); }
       else {
-        const a = { item: name, level: name.startsWith('product: ') ? 'product' : 'part', type, grams: grams === null ? 0 : grams, print_minutes: type === 'fdm' ? (mins === null ? 0 : mins) : undefined, note: 'typed on the AI page' };
+        const a = { item: name, level: name.startsWith('product: ') ? 'product' : 'part', type, grams: grams === null ? 0 : grams, print_minutes: type === 'fdm' ? (mins === null ? 0 : mins) : undefined, hands_on_minutes: labor === null ? 0 : labor, note: 'typed on the AI page' };
         if (prev && prev.ml && type === 'resin') a.ml = 0;
         await saveCost(a);
       }
       delete draft[normItem(name)];
-      drawList();
+      if (tr.isConnected) typed(tr); else drawList();
     } catch (e) { console.warn('AI page save', e); toast("Couldn't save — check the connection.", 'error'); }
   }
   async function setRates(r) {
@@ -23190,6 +23235,7 @@ Rewrite it so it reads clearly:
   function system() {
     return `You are the product analyst built into Gridiron Studios' Print Queue app, talking with Collin (an owner). Gridiron designs, 3D-prints, paints and sells accessories for action figures — mostly 1:12 scale (G.I. Joe Classified, Marvel Legends etc.), some 1:18: weapons, gear, vehicle upgrades and full vehicles such as armored GSMWV trucks and APCs. Parts are printed on FDM printers (filament) or resin printers, then painted and assembled. Sales are through their website.
 Your job: tell Collin plainly what you think of the products they sell and what they should fix. Be a sharp, honest advisor — not a cheerleader.
+Factor in printer capacity (PRINTERS RUNNING below): whether the printers are the bottleneck or sit idle, which products eat the most printer time per dollar of profit, whether growth would need more printers, and profit per printer-hour as a way to rank products.
 Look for: what's carrying the business (and how concentrated sales are), products losing money or with thin margins, prices that look too low for the print time, products whose sales are falling or rising (compare last month to the 3- and 12-month numbers), long FDM print times that tie up printers for little profit, slow sellers worth dropping, gaps or variants worth adding, and anything in the P&L summary that matters (costs growing faster than sales, big cost lines).
 Rules:
 - Use ONLY the data below. Never invent sales or costs. Where costs are missing, say which products need part numbers before you can judge them — don't guess their profit.
@@ -23219,8 +23265,10 @@ Today is ${new Date().toDateString()}.`;
     const L = [...pick];
     const totLast = byLast.reduce((t, r) => t + r.last.r, 0), totY = all.reduce((t, r) => t + r.y.r, 0);
     const rest = byLast.filter(r => !pick.has(r));
-    const lines = L.map(r => `- ${r.p.n}${r.sku ? ` [${r.sku}]` : ''} | last month ${r.last.u} sold, $${Math.round(r.last.r)} | 3 mo ${r.m3.u} sold | ${TOP.months.length} mo ${r.y.u} sold, $${Math.round(r.y.r)} | avg price $${r2(r.price)} | ${r.unitCost !== null ? `cost $${r2(r.unitCost)}${r.est ? ' (partly estimated)' : ''}, profit/unit $${r2(r.profitUnit)} (${Math.round(r.margin * 100)}%)` : r.partial !== null ? `cost ≥ $${r2(r.partial)} (${r.total - r.known} of ${r.total} parts missing numbers)` : r.total ? 'no part numbers yet' : 'no parts list'}${r.printMin ? ` | FDM print ${Math.round(r.printMin)} min` : ''}`);
+    const lines = L.map(r => `- ${r.p.n}${r.sku ? ` [${r.sku}]` : ''} | last month ${r.last.u} sold, $${Math.round(r.last.r)} | 3 mo ${r.m3.u} sold | ${TOP.months.length} mo ${r.y.u} sold, $${Math.round(r.y.r)} | avg price $${r2(r.price)} | ${r.unitCost !== null ? `cost $${r2(r.unitCost)}${r.est ? ' (partly estimated)' : ''}, profit/unit $${r2(r.profitUnit)} (${Math.round(r.margin * 100)}%)` : r.partial !== null ? `cost ≥ $${r2(r.partial)} (${r.total - r.known} of ${r.total} parts missing numbers)` : r.total ? 'no part numbers yet' : 'no parts list'}${r.printMin ? ` | FDM print ${Math.round(r.printMin)} min` : ''}${r.laborMin ? ` | labor ${Math.round(r.laborMin)} min` : ''}`);
+    const cp = capacity(all);
     return `SHOP RATES: ${Object.keys(DEF_RATES).map(k => `${RATE_LABEL[k]} = ${C.rates[k]}`).join(', ')}
+PRINTERS RUNNING: ${SHOP.fdm || SHOP.resin ? `${SHOP.fdm} FDM, ${SHOP.resin} resin, about ${SHOP.hours} h a day. FDM capacity in ${cp.ym}: ${Math.round(cp.cap)} printer-hours. FDM print hours ${cp.ym}'s sales needed: ${Math.round(cp.need)} h (${cp.cap ? Math.round(cp.need / cp.cap * 100) : 0}% of capacity) — counted only from the ${cp.timed} products with print times entered, which are ${Math.round(cp.cover * 100)}% of that month's sales, so the real load is higher.` : 'not entered'}
 FACTS COLLIN TOLD YOU: ${Object.values(C.notes || {}).map(n => n && n.fact).filter(Boolean).join(' | ') || 'none'}
 SALES DATA: Weebly orders, ${TOP.months[0]} to ${TOP.months[TOP.months.length - 1]} (through ${TOP.to || 'n/a'}). "Last month" = ${TOP.months[lm]}. Product sales last month $${Math.round(totLast)} across ${byLast.length} products; ${TOP.months.length}-month total $${Math.round(totY)} across ${all.length} products.
 P&L (QuickBooks): ${pnlSummary()}
