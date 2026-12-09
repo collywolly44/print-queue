@@ -6999,7 +6999,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 207;
+const APP_BUILD = 208;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22832,6 +22832,10 @@ Rewrite it so it reads clearly:
 .ai-ty.resin { color: #b9a2ff; border-color: color-mix(in srgb, #8a6cff 50%, transparent); }
 .ai-3mf { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ink-dim); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
 .ai-3mf:hover { color: var(--ink); border-color: var(--line-bright); }
+.ai-lab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: 12.5px; color: var(--ink-dim); }
+.ai-lab label { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }
+.ai-lab input { width: 84px; text-align: right; }
+.ai-lab [hidden] { display: none !important; }
 .ai-sum { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-dim); margin-top: 10px; }
 .ai-sum b { color: var(--ink); font-family: 'JetBrains Mono', monospace; }
 .ai-note { font-size: 12.5px; color: var(--ink-dim); margin-top: 8px; line-height: 1.45; }
@@ -22939,11 +22943,14 @@ Rewrite it so it reads clearly:
   }
   const resinG = e => num(e.grams) || num(e.ml) * 1.1;
   const fdmMin = e => e && e.type !== 'resin' ? num(e.print_minutes) : 0;
-  function itemCost(e) {
-    if (!e) return 0; const R = C.rates;
-    if (e.type === 'resin') return (resinG(e) / 1000) * R.resin_per_kg + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
-    return (num(e.grams) / 1000) * R.filament_per_kg + (num(e.print_minutes) / 60) * R.machine_per_hour + (num(e.hands_on_minutes) / 60) * R.labor_per_hour + num(e.extra_cost);
+  function itemCost(e, noLabor) {
+    if (!e) return 0; const R = C.rates, lab = noLabor ? 0 : (num(e.hands_on_minutes) / 60) * R.labor_per_hour;
+    if (e.type === 'resin') return (resinG(e) / 1000) * R.resin_per_kg + lab + num(e.extra_cost);
+    return (num(e.grams) / 1000) * R.filament_per_kg + (num(e.print_minutes) / 60) * R.machine_per_hour + lab + num(e.extra_cost);
   }
+  // v1.208: labor hours belong to the SKU — one number for the whole item (cleanup, paint, assembly, packing),
+  // kept as its own entry "labor: <SKU>". Older per-part labor numbers are only used until the SKU's number is typed.
+  const labKeyOf = (sku, name) => 'labor: ' + (sku || name);
   const hasNums = e => !!e && !e.estimated && (num(e.grams) > 0 || num(e.ml) > 0 || num(e.print_minutes) > 0 || num(e.hands_on_minutes) > 0 || num(e.extra_cost) > 0);
   let _useCount = null;
   function partUse() {   // how many products each part is in
@@ -22962,24 +22969,27 @@ Rewrite it so it reads clearly:
       const m3 = sumR(lm - 2, lm), y = sumR(0, ms.length - 1);
       if (y.u <= 0 && last.u <= 0) return null;
       const sku = matchSku(p, idx), lib = sku ? state.library[sku] : null;
-      const parts = []; let cost = 0, known = 0, total = 0, est = false, printMin = 0, laborMin = 0;
+      const parts = []; let cost = 0, known = 0, total = 0, est = false, printMin = 0, partLabor = 0;
       if (lib && Array.isArray(lib.parts)) for (const pp of lib.parts) {
         const name = typeof pp === 'string' ? pp : pp && pp.name; if (!name) continue;
         const qty = typeof pp === 'string' ? 1 : Math.max(1, Math.floor(num(pp.qty) || 1));
         const type = typeof pp === 'string' ? 'resin' : (pp.type === 'fdm' ? 'fdm' : 'resin');
         const e = entry(name); total++;
-        if (hasNums(e)) { known++; cost += qty * itemCost(e); printMin += qty * fdmMin(e); laborMin += qty * num(e.hands_on_minutes); if (e.estimated) est = true; }
+        if (hasNums(e)) { known++; cost += qty * itemCost(e, true); printMin += qty * fdmMin(e); partLabor += qty * num(e.hands_on_minutes); if (e.estimated) est = true; }
         parts.push({ name, qty, type, e: hasNums(e) ? e : null });
       }
       const prodKey = 'product: ' + (sku || p.n);
       const prodE = parts.length ? null : (entry(prodKey) || entry(p.n) || (sku ? entry(sku) : null));
-      if (!parts.length && hasNums(prodE)) { cost = itemCost(prodE); printMin = fdmMin(prodE); laborMin = num(prodE.hands_on_minutes); known = total = 1; est = !!prodE.estimated; }
+      if (!parts.length && hasNums(prodE)) { cost = itemCost(prodE, true); printMin = fdmMin(prodE); partLabor = num(prodE.hands_on_minutes); known = total = 1; est = !!prodE.estimated; }
+      const labKey = labKeyOf(sku, p.n), labE = entry(labKey), skuLabor = labE ? num(labE.hands_on_minutes) : 0;
+      const laborMin = skuLabor > 0 ? skuLabor : partLabor, laborOld = !(skuLabor > 0) && partLabor > 0;
+      cost += (laborMin / 60) * num(R.labor_per_hour);
       const price = last.u ? last.r / last.u : y.u ? y.r / y.u : 0;
       const complete = total > 0 && known === total;
       const unitCost = complete ? cost + num(R.packaging_per_item) : null;
       const profitUnit = unitCost === null ? null : price * (1 - num(R.fee_percent) / 100) - unitCost;
       return { p, sku, lib, last, m3, y, price, parts, prodKey, prodE, known, total, est, complete, partial: !complete && known > 0 ? cost : null,
-        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin, laborMin,
+        unitCost, profitUnit, margin: profitUnit === null || !price ? null : profitUnit / price, printMin, laborMin, labKey, labE, laborOld,
         histProfit: unitCost === null ? null : y.r * (1 - num(R.fee_percent) / 100) - unitCost * y.u };   // v1.194: every month we have sales for
     }).filter(Boolean);
   }
@@ -23020,10 +23030,12 @@ Rewrite it so it reads clearly:
       if (t.dataset.shop) { readShop(body); saveShop(); liveUpdate(); return; }
       if (t.dataset.aiRate) { setRates({ [t.dataset.aiRate]: num(t.value) }).then(() => { toast('Saved'); drawList(); }).catch(() => toast("Couldn't save — check the connection.", 'error')); return; }
       if (t.dataset.fld) { saveNums(t.closest('[data-pk]')); return; }
+      if (t.dataset.labor) { saveLabor(t); return; }
     });
     body.addEventListener('input', e => {
       if (e.target.id === 'ai-search') { q = e.target.value; shown = 50; drawList(true); return; }
       if (e.target.dataset.fld) { const tr = e.target.closest('[data-pk]'); if (tr) typed(tr); return; }
+      if (e.target.dataset.labor) { const t = e.target, k = t.dataset.labor; draft[normItem(k)] = { item: k, level: 'product', type: 'fdm', hands_on_minutes: t.value.trim() === '' ? 0 : num(t.value) * 60, estimated: false }; liveUpdate(); return; }
       if (e.target.dataset.shop) { readShop(body); liveUpdate(); }
     });
     drawChat();
@@ -23050,7 +23062,7 @@ Rewrite it so it reads clearly:
     const need = sold.filter(r => !r.complete);
     // remember focus so typing → Tab → typing keeps working after a save redraws the list
     const ae = document.activeElement, fk = ae && ae.closest && ae.closest('[data-pk]') && ae.dataset.fld ? { pk: ae.closest('[data-pk]').dataset.pk, f: ae.dataset.fld, s: ae.selectionStart, e: ae.selectionEnd } : null;
-    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part, print hours for FDM parts, and hands-on labor hours. A part shared by several products only needs its numbers once.</div></div>
+    const head = `<div class="ai-h"><div><div class="pc-title">Products</div><div class="pc-sub">Most sold in <b>${esc(lmLabel)}</b> first. Tap a product to see its parts and type in each part's numbers from your slicer — grams for one part and print hours for FDM parts — then the labor hours for the whole product once. A part shared by several products only needs its numbers once.</div></div>
         <button class="filter-chip" id="ai-reload" title="Reload the sales data and saved numbers">↻</button></div>
       <div class="pc-kpis">
         <div class="pc-kpi"><b>${units.toLocaleString()}</b><span>Sold · ${esc(lmLabel)}</span></div>
@@ -23133,22 +23145,26 @@ Rewrite it so it reads clearly:
       <td class="r" data-l="Per product">${qty}×</td>
       <td class="r" data-l="Grams each"><input data-fld="grams" type="number" min="0" step="0.01" inputmode="decimal" value="${val(g)}" placeholder="g"${e && e.estimated ? ' class="est" title="An estimate — type the real number to replace it"' : ''}></td>
       <td class="r" data-l="Print hours each">${isF ? `<input data-fld="print_minutes" type="number" min="0" step="0.01" inputmode="decimal" value="${val(e && num(e.print_minutes) / 60)}" placeholder="hrs" title="Print time for ONE part, in hours (e.g. 1.5 = 1 h 30 min)">` : '<span class="dim" title="Resin print time doesn’t change the cost">—</span>'}</td>
-      <td class="r" data-l="Labor hours each"><input data-fld="hands_on_minutes" type="number" min="0" step="0.01" inputmode="decimal" value="${val(e && num(e.hands_on_minutes) / 60)}" placeholder="hrs" title="Hands-on time for ONE part, in hours — support removal, cleanup, curing, paint, assembly"></td>
-      <td class="r" data-l="Cost each" data-pcost>${e ? money(itemCost(e)) : '<span class="dim">—</span>'}</td>
+      <td class="r" data-l="Cost each" data-pcost>${e ? money(itemCost(e, true)) : '<span class="dim">—</span>'}</td>
     </tr>`;
   }
   function bodyHTML(r) {
     const use = partUse();
     let inner;
     if (r.parts.length) {
-      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print hours each</th><th class="r">Labor hours each</th><th class="r">Cost each</th></tr></thead><tbody>
+      inner = `<table class="ai-pt"><thead><tr><th>Part</th><th>Type</th><th class="r">Per product</th><th class="r">Grams each</th><th class="r">Print hours each</th><th class="r">Cost each</th></tr></thead><tbody>
         ${r.parts.map(x => partRow(x.name, x.type, x.qty, x.e, use[normItem(x.name)] || 1, x.name)).join('')}</tbody></table>`;
     } else {
       const e = hasNums(r.prodE) ? r.prodE : null, ty = e && e.type === 'resin' ? 'resin' : 'fdm';
       inner = `<div class="ai-note">${r.sku ? `<b>${esc(r.sku)}</b> has no parts list yet` : 'This product isn’t matched to anything on the Products page'} — add its parts on the <b>Products</b> page, or put in numbers for the whole product here:</div>
         <table class="ai-pt"><tbody>${partRow('Whole product', ty, 1, e, 1, r.prodKey)}</tbody></table>`;
     }
-    return `<div class="ai-body">${inner}${sumHTML(r)}</div>`;
+    return `<div class="ai-body">${inner}${laborHTML(r)}${sumHTML(r)}</div>`;
+  }
+  function laborHTML(r) {
+    const v = r.labE && num(r.labE.hands_on_minutes) ? val(num(r.labE.hands_on_minutes) / 60) : '';
+    return `<div class="ai-lab"><label>Labor hours for one ${esc(r.sku || 'item')}<input data-labor="${esc(r.labKey)}" type="number" min="0" step="0.01" inputmode="decimal" value="${v}" placeholder="${r.laborOld ? val(r.laborMin / 60) : 'hrs'}" title="Hands-on time for the whole item, in hours — support removal, cleanup, curing, paint, assembly, packing"></label>
+      <span class="dim">For the whole item, once — not per part.</span><span class="pc-tag est" data-labnote${r.laborOld ? '' : ' hidden'} title="Added up from the old per-part labor numbers. Type the SKU's number to replace them.">using the old per-part numbers until you type one</span></div>`;
   }
   function sumHTML(r) {
     return `<div class="ai-sum"><span>Cost to make <b>${r.unitCost !== null ? money(r.unitCost) : r.partial !== null ? '≥ ' + money(r.partial) : '—'}</b>${num(C.rates.packaging_per_item) && r.unitCost !== null ? ' (incl. packing)' : ''}</span>
@@ -23168,16 +23184,16 @@ Rewrite it so it reads clearly:
       const r = byK.get(row.dataset.key); if (!r) return;
       const h = row.querySelector(':scope > .ai-rh'); if (h) h.innerHTML = headInner(r, row.dataset.rank);
       const sm = row.querySelector('.ai-sum'); if (sm) sm.outerHTML = sumHTML(r);
-      row.querySelectorAll('tr[data-pk]').forEach(tr => { const c = tr.querySelector('[data-pcost]'), e = entry(tr.dataset.pk); if (c) c.innerHTML = hasNums(e) ? money(itemCost(e)) : '<span class="dim">—</span>'; });
+      row.querySelectorAll('tr[data-pk]').forEach(tr => { const c = tr.querySelector('[data-pcost]'), e = entry(tr.dataset.pk); if (c) c.innerHTML = hasNums(e) ? money(itemCost(e, true)) : '<span class="dim">—</span>'; });
+      const ln = row.querySelector('[data-labnote]'); if (ln) ln.hidden = !r.laborOld;
     });
   }
   function typed(tr) {
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     const g = gi && gi.value.trim() !== '' ? num(gi.value) : 0, m = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : 0;
-    const li = tr.querySelector('[data-fld="hands_on_minutes"]'), l = li && li.value.trim() !== '' ? num(li.value) * 60 : 0;
     const prev = C.parts[normItem(name)], base = prev && !prev.estimated ? prev : {};
-    draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, hands_on_minutes: l, estimated: false };
+    draft[normItem(name)] = { ...base, item: name, type, grams: g, ml: 0, print_minutes: type === 'fdm' ? m : 0, estimated: false };
     liveUpdate();
   }
 
@@ -23188,18 +23204,26 @@ Rewrite it so it reads clearly:
     const name = tr.dataset.pk, type = tr.dataset.type === 'resin' ? 'resin' : 'fdm';
     const gi = tr.querySelector('[data-fld="grams"]'), mi = tr.querySelector('[data-fld="print_minutes"]');
     const grams = gi && gi.value.trim() !== '' ? num(gi.value) : null, mins = mi && mi.value.trim() !== '' ? num(mi.value) * 60 : null;
-    const li = tr.querySelector('[data-fld="hands_on_minutes"]'), labor = li && li.value.trim() !== '' ? num(li.value) * 60 : null;
     const prev = C.parts[normItem(name)], real = prev && !prev.estimated;
     try {
-      if (grams === null && mins === null && labor === null && !(real && num(prev.extra_cost))) { if (prev) await forgetCost(name); }
+      if (grams === null && mins === null && !(real && (num(prev.extra_cost) || num(prev.hands_on_minutes)))) { if (prev) await forgetCost(name); }
       else {
-        const a = { item: name, level: name.startsWith('product: ') ? 'product' : 'part', type, grams: grams === null ? 0 : grams, print_minutes: type === 'fdm' ? (mins === null ? 0 : mins) : undefined, hands_on_minutes: labor === null ? 0 : labor, note: 'typed on the AI page' };
+        const a = { item: name, level: name.startsWith('product: ') ? 'product' : 'part', type, grams: grams === null ? 0 : grams, print_minutes: type === 'fdm' ? (mins === null ? 0 : mins) : undefined, note: 'typed on the AI page' };
         if (prev && prev.ml && type === 'resin') a.ml = 0;
         await saveCost(a);
       }
       delete draft[normItem(name)];
       if (tr.isConnected) typed(tr); else drawList();
     } catch (e) { console.warn('AI page save', e); toast("Couldn't save — check the connection.", 'error'); }
+  }
+  async function saveLabor(t) {
+    if (!fbOk()) { toast("Can't save right now — no connection.", 'error'); return; }
+    const k = t.dataset.labor, v = t.value.trim() === '' ? null : num(t.value) * 60;
+    try {
+      if (!v) { if (C.parts[normItem(k)]) await forgetCost(k); }
+      else await saveCost({ item: k, level: 'product', type: 'fdm', hands_on_minutes: v, note: 'labor for the whole item, typed on the AI page' });
+      delete draft[normItem(k)]; liveUpdate();
+    } catch (e) { console.warn('AI page labor save', e); toast("Couldn't save — check the connection.", 'error'); }
   }
   async function setRates(r) {
     const up = {}; for (const k of Object.keys(DEF_RATES)) if (r[k] !== undefined && r[k] !== null && isFinite(Number(r[k]))) up[k] = Number(r[k]);
@@ -23331,7 +23355,7 @@ Factor in printer capacity (PRINTERS RUNNING below): whether the printers are th
 Look for: what's carrying the business (and how concentrated sales are), products losing money or with thin margins, prices that look too low for the print time, products whose sales are falling or rising (compare last month to the 3- and 12-month numbers), long FDM print times that tie up printers for little profit, slow sellers worth dropping, gaps or variants worth adding, and anything in the P&L summary that matters (costs growing faster than sales, big cost lines).
 Rules:
 - Use ONLY the data below. Never invent sales or costs. Where costs are missing, say which products need part numbers before you can judge them — don't guess their profit.
-- Cost per product = sum of its parts (grams × material $/kg, FDM print minutes × printer $/hr) + packing; profit = price × (1 − card fee) − cost. Material-only costs leave out labor and paint unless the labor rate is set — mention that when margins look high.
+- Cost per product = sum of its parts (grams × material $/kg, FDM print minutes × printer $/hr) + labor hours for the whole product (one number per SKU) × labor $/hr + packing; profit = price × (1 − card fee) − cost. Material-only costs leave out labor and paint unless the labor rate is set — mention that when margins look high.
 - Be specific: name products and numbers. Most important first. Short: a few short sections with bullets, no tables, no long intro. Under about 300 words unless asked for more.
 - If Collin tells you a general fact worth keeping (a price change, a product being retired, how long paint takes), save it with remember.
 Today is ${new Date().toDateString()}.`;
