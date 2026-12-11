@@ -4939,6 +4939,9 @@ body.mode-mobile .mobile-only { display: block; }
 .part-needed-sent-item.emph { border-color: rgba(232,196,106,.75); border-left: 3px solid #e8c46a; }
 .pn-sent-sub .emph-lbl { color: #e8c46a; font-weight: 700; }
 .part-needed-sent-sec { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700; color: var(--ink-faint); margin: 8px 0 0; }
+.need-star { border: 0; cursor: pointer; font-family: inherit; line-height: 1.35; }
+.need-star.off { background: transparent; color: var(--ink-faint); border: 1px solid var(--line); font-weight: 600; padding: 0 5px; }
+.need-star.off:hover, .need-star.off:focus-visible { color: #e8c46a; border-color: #e8c46a; }
 .need-first { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .05em; color: #1d1300; background: #e8c46a; border-radius: 3px; padding: 1px 6px; margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
 .sidebar-priority-item.emph { border-color: #e8c46a !important; box-shadow: inset 3px 0 0 #e8c46a; }
 .queue-row-need.emph, .kanban-card-need.emph, .paint-row-card.emph, .paint-mobile-card.emph { box-shadow: inset 3px 0 0 #e8c46a, 0 0 0 1px rgba(232,196,106,.55); }
@@ -6999,7 +7002,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 208;
+const APP_BUILD = 209;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -9613,7 +9616,7 @@ function renderQueue(type) {
     // in exactly one order and isn't grouped away).
     let ordersCell;
     if (r._isNeed) {
-      ordersCell = `<div class="qcell qcell-customer"><span class="queue-need-tag">Part Needed</span>${r._emph ? '<span class="need-first" title="The shop marked this as needed first">★ FIRST</span>' : ''}</div>`;
+      ordersCell = `<div class="qcell qcell-customer"><span class="queue-need-tag">Part Needed</span>${needStar(r._needId, !!r._emph)}</div>`;
     } else if (r._isGroup) {
       const orderLabel = r._orderCount === 1 ? '1 order' : `${r._orderCount} orders`;
       const custLabel = r._customerCount === 1 ? '1 customer' : `${r._customerCount} customers`;
@@ -9896,7 +9899,7 @@ function renderKanban(filtered, allVisible) {
         const partial = r._covered > 0;
         const qtyTitle = partial ? `Total needed ${r.originalQty}, ${r._covered} from stock` : '';
         const needClass = r._isNeed ? ' kanban-card-need' + (r._emph ? ' emph' : '') : '';
-        const needTag = r._isNeed ? `<div class="kanban-card-need-tag">Part Needed${r._emph ? '<span class="need-first">★ FIRST</span>' : ''}</div>` : '';
+        const needTag = r._isNeed ? `<div class="kanban-card-need-tag">Part Needed${needStar(r._needId, !!r._emph)}</div>` : '';
         const slaBadge = '';  // SLA badge temporarily disabled
         // For grouped cards, show customer count + order count instead of a single customer.
         let metaCustomer;
@@ -10134,6 +10137,7 @@ function _paintEmph(info) {
   const n = (state.partsNeeded || []).find(x => String(x.id) === String(info.fromNeedId));
   return n && !n.resolvedAt && n.emph ? String(n.emph) : '';
 }
+function _paintNeedOpen(info) { const n = info && info.fromNeedId && (state.partsNeeded || []).find(x => String(x.id) === String(info.fromNeedId)); return !!(n && !n.resolvedAt); }
 function renderPaintRow(allKanbanRows) {
   const body = document.getElementById('paint-row-body');
   const countEl = document.getElementById('paint-row-count');
@@ -10190,7 +10194,7 @@ function renderPaintRow(allKanbanRows) {
       const ageStr = refDate ? `${daysBetween(refDate, new Date())}d` : '';
       const fromStr = fromMachine ? ` · ${fromMachine}` : '';
       const isFromNeed = !!info.fromNeedId, emph = _paintEmph(info);
-      const needTag = isFromNeed ? `<div class="pr-need-tag">From Part Needed · no inventory${emph ? '<span class="need-first" title="The shop marked this as needed first">★ FIRST</span>' : ''}</div>` : '';
+      const needTag = isFromNeed ? `<div class="pr-need-tag">From Part Needed · no inventory${_paintNeedOpen(info) ? needStar(info.fromNeedId, !!emph) : ''}</div>` : '';
       const doneLabel = isFromNeed ? 'Done · Mark resolved' : 'Done · → Inventory';
       const fromNeedClass = isFromNeed ? ' is-from-need' + (emph ? ' emph' : '') : '';
       // Demand badge: skip for Part Needed (those are always qty=1 + no inventory),
@@ -10512,7 +10516,7 @@ function renderPaintMobile() {
     const ageStr = refDate ? `${daysBetween(refDate, new Date())}d old` : 'waiting';
     const isFromNeed = !!info.fromNeedId, emph = _paintEmph(info);
     const fromStr = fromMachine ? ` · ${fromMachine}` : (isFromNeed ? ' · Part Needed' : '');
-    const needTag = isFromNeed ? `<div class="pr-need-tag" style="margin-bottom:6px;">From Part Needed · no inventory${emph ? '<span class="need-first">★ FIRST</span>' : ''}</div>` : '';
+    const needTag = isFromNeed ? `<div class="pr-need-tag" style="margin-bottom:6px;">From Part Needed · no inventory${_paintNeedOpen(info) ? needStar(info.fromNeedId, !!emph) : ''}</div>` : '';
     const doneLabel = isFromNeed ? 'Done' : 'Done';
     const fromNeedClass = isFromNeed ? ' is-from-need' + (emph ? ' emph' : '') : '';
     const demand = demandByPart[partName] || 0;
@@ -14103,7 +14107,7 @@ function renderSidebarPriority() {
     const time = new Date(n.addedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     const day  = new Date(n.addedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     return `<div class="sidebar-priority-item ${n.emph ? 'emph' : ''}" draggable="true" data-need-id="${escapeAttr(n.id)}">
-      <div class="sidebar-priority-item-name">${escapeHtml(n.partName)}${n.emph ? '<span class="need-first" title="The shop marked this as needed first">★ FIRST</span>' : ''}</div>
+      <div class="sidebar-priority-item-name">${escapeHtml(n.partName)}${needStar(n.id, !!n.emph)}</div>
       <div class="sidebar-priority-item-meta">${day} · ${time}</div>
     </div>`;
   }).join('');
@@ -14126,6 +14130,24 @@ function renderSidebarPriority() {
     });
   });
 }
+
+// v1.209: the ★ button — anyone who sees a Part Needed request can mark it "needed first" or undo it
+function needStar(id, on) {
+  return `<button type="button" draggable="false" class="need-first need-star${on ? '' : ' off'}" data-star-need="${escapeAttr(String(id))}" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Needed first — tap to undo' : 'Tap if this part is needed first — it goes to the top'}">${on ? '★ FIRST' : '☆'}</button>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-star-need]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const n = (state.partsNeeded || []).find(x => String(x.id) === b.dataset.starNeed);
+  if (!n || n.resolvedAt) return;
+  if (n.emph) delete n.emph; else n.emph = new Date().toISOString();
+  save();
+  if (typeof PN !== 'undefined' && PN.renderSentToday) PN.renderSentToday();
+  renderQueue(); renderSidebarCounts(); renderSidebarPriority();
+  if (typeof renderPaintMobile === 'function') try { renderPaintMobile(); } catch (err) {}
+  toast(n.emph ? `★ "${n.partName}" is needed first — it's at the top of the list` : `"${n.partName}" is back in normal order`);
+}, true);
+['mousedown', 'pointerdown', 'dragstart'].forEach(t => document.addEventListener(t, e => { if (e.target.closest && e.target.closest('[data-star-need]')) e.stopPropagation(); }, true));
 
 // Wire the desktop "quick add" Part Needed input. One-time wiring at boot.
 (function wireSidebarPriorityAdd() {
