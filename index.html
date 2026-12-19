@@ -7002,7 +7002,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 211;
+const APP_BUILD = 212;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22111,7 +22111,7 @@ Rewrite it so it reads clearly:
     // preview, 360 video and print files out) are kept like kit files: gzipped ~1 MB pieces at
     // finance/modeler/files/{fileId}/p/{n}. The PC reports in at finance/modeler/pc. Nothing here touches the main sync.
     // Who sees the tab. Collin only for now, while he tests it; add Quaid here when it's ready for him.
-    function canMj() { return me === 'collin'; }
+    function canMj() { return me === 'collin' || me === 'quaid'; }
     const MJ = 'finance/modeler', MJ_REF_MAX = 8, MJ_REF_PX = 2000, MJ_ONLINE = 3 * 60000;
     const mj = { on: false, built: false, jobs: null, sig: new Map(), pc: null, open: null, offJobs: null, offPc: null, refs: [], busy: '', err: '',
       form: { title: '', notes: '', scale: 12, printer: 'fdm' }, urls: new Map(), loading: new Map(), thumbs: new Map(), drafts: {}, tick: 0 };
