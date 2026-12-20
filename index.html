@@ -7002,7 +7002,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 212;
+const APP_BUILD = 213;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22112,6 +22112,8 @@ Rewrite it so it reads clearly:
     // finance/modeler/files/{fileId}/p/{n}. The PC reports in at finance/modeler/pc. Nothing here touches the main sync.
     // Who sees the tab. Collin only for now, while he tests it; add Quaid here when it's ready for him.
     function canMj() { return me === 'collin' || me === 'quaid'; }
+    // Collin's own parts are his to test with: only Collin sees them. Collin sees everyone's.
+    function mjSees(j) { return me === 'collin' || (j && j.createdBy) !== 'collin'; }
     const MJ = 'finance/modeler', MJ_REF_MAX = 8, MJ_REF_PX = 2000, MJ_ONLINE = 3 * 60000;
     const mj = { on: false, built: false, jobs: null, sig: new Map(), pc: null, open: null, offJobs: null, offPc: null, refs: [], busy: '', err: '',
       form: { title: '', notes: '', scale: 12, printer: 'fdm' }, urls: new Map(), loading: new Map(), thumbs: new Map(), drafts: {}, tick: 0 };
@@ -22247,7 +22249,7 @@ Rewrite it so it reads clearly:
     }
     function mjCardHTML(j) {
       const st = mjState(j), open = mj.open === j.id, fb = mjArr(j.feedback), refs = mjArr(j.refs);
-      const sub = [`1:${j.scale || 12}`, j.printer === 'resin' ? 'Resin' : 'FDM', mjWho(j.createdBy), mjWhen(j.createdAt)].filter(Boolean).join(' · ');
+      const sub = [`1:${j.scale || 12}`, j.printer === 'resin' ? 'Resin' : 'FDM', mjWho(j.createdBy), mjWhen(j.createdAt), j.createdBy === 'collin' && me === 'collin' ? 'only you see this' : ''].filter(Boolean).join(' · ');
       const since = st.k === 'working' && j.startedAt ? ` <span data-mj-since="${esc(j.startedAt)}"></span>` : '';
       let body = '';
       if (open) {
@@ -22349,7 +22351,7 @@ Rewrite it so it reads clearly:
     function mjDrawJobs() {
       const box = mjQ('#mj-jobs'); if (!box) return;
       if (mj.jobs === null) return;
-      const list = Object.values(mj.jobs).filter(j => j && j.id).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      const list = Object.values(mj.jobs).filter(j => j && j.id && mjSees(j)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       const cnt = mjQ('#mj-count'); if (cnt) cnt.textContent = list.length ? String(list.length) : '';
       if (!list.length) { box.innerHTML = '<div class="mj-empty"><b>No parts yet</b>Send the first one with the form.</div>'; mj.sig.clear(); return; }
       box.querySelectorAll('.mj-empty').forEach(e => e.remove());
