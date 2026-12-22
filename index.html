@@ -7002,7 +7002,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 222;
+const APP_BUILD = 223;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22417,7 +22417,7 @@ Rewrite it so it reads clearly:
     function mjRemove(id) {
       const j = mj.jobs && mj.jobs[id]; if (!j || !mjCanAct(j)) return;
       const kept = j.savedAs && (mj.know || {})[j.savedAs] && !(mj.know || {})[j.savedAs].removed;
-      confirmBox('Remove this part?', `"${j.title}" and its files are removed from the planner for everyone. The copy on the modeler PC stays.${kept ? ' What it learned from it stays saved.' : ''}`, 'Remove', async () => {
+      confirmBox('Remove and forget this part?', `"${j.title}" and its files are removed from the planner for everyone, and the modeler forgets it: it won't use it as a starting point or reference again. A backup stays on the modeler PC in jobs\\_removed.${kept ? ' What you taught it from this part stays saved.' : ''}`, 'Remove', async () => {
         closeModal();
         try {
           await window._fb.dbMod.update(mjRef(), { ['jobs/' + id]: null, ['thumbs/' + id]: null, ['queue/' + id]: 'remove' });
