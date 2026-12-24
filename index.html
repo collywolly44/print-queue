@@ -7002,7 +7002,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 232;
+const APP_BUILD = 233;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22266,7 +22266,6 @@ Rewrite it so it reads clearly:
       if (mj.busy) return;
       if (teach) {
         if (!f.title.trim()) { mj.err = 'Say what it is first.'; mjDrawForm(); const t = mjQ('#mj-title'); if (t) t.focus(); return; }
-        if (!mj.models.length && !mj.refs.length) { mj.err = 'Add a file or a photo to learn from.'; mjDrawForm(); return; }
         if (!f.notes.trim()) { mj.err = 'Say what it should learn from this.'; mjDrawForm(); const t = mjQ('#mj-notes'); if (t) t.focus(); return; }
       }
       if (fix && !mj.models.length) { mj.err = 'Add the file to fix first.'; mjDrawForm(); return; }
@@ -22702,11 +22701,11 @@ Rewrite it so it reads clearly:
       if (full || !form.childElementCount) {
         const fix = mjMode() === 'fix', teach = mjMode() === 'teach';
         form.innerHTML = `${mjModes().length > 1 ? `<div class="mj-seg mj-mode" role="radiogroup" aria-label="What to do" id="mj-mode"></div>` : ''}<h3>${fix ? 'Fix a file' : teach ? 'Teach it' : 'New part'}</h3>
-          ${teach ? `<p class="mj-hint">Send files or photos and explain what it should learn. It studies them and tells you what it understood. Nothing is saved until you say it's correct.</p>
+          ${teach ? `<p class="mj-hint">Explain what it should learn. Add files or photos if they help. It tells you what it understood. Nothing is saved until you say it's correct.</p>
           <label for="mj-title">What is it?</label><input id="mj-title" type="text" maxlength="80" placeholder="e.g. Humvee windshield — glass between two frames" enterkeyhint="next">
-          <span class="mj-l">Files <small class="dim">STL, 3MF, STEP or OBJ</small></span><div class="mj-models" id="mj-models"></div>
+          <span class="mj-l">Files <small class="dim">optional · STL, 3MF, STEP or OBJ</small></span><div class="mj-models" id="mj-models"></div>
           <span class="mj-l">Photos <small class="dim">optional</small></span><div class="mj-photos" id="mj-photos"></div>
-          <label for="mj-notes">What should it learn from this?</label><textarea id="mj-notes" rows="5" maxlength="3000" placeholder="e.g. The back frame and the front armor sandwich a clear plastic sheet as the glass. The front armor presses into the back frame and holds the sheet. Learn the pocket, the gap for the sheet and how tight the fit is."></textarea>
+          <label for="mj-notes">What should it learn?</label><textarea id="mj-notes" rows="5" maxlength="3000" placeholder="e.g. The back frame and the front armor sandwich a clear plastic sheet as the glass. The front armor presses into the back frame and holds the sheet. Learn the pocket, the gap for the sheet and how tight the fit is."></textarea>
           <label for="mj-usewhen">Use it when <small class="dim">optional</small></label><input id="mj-usewhen" type="text" maxlength="300" placeholder="e.g. windshields and windows on vehicles">`
           : fix ? `<span class="mj-l">Model files <small class="dim">STL, 3MF, STEP or OBJ</small></span><div class="mj-models" id="mj-models"></div>
           <label for="mj-notes">What should change?</label><textarea id="mj-notes" rows="4" maxlength="2000" placeholder="e.g. This was made for resin. Make it print well on the P1S: thicker walls, flat base, no tiny overhangs."></textarea>
