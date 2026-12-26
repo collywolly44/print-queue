@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" style="background:#000">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -14,7 +14,7 @@
 <script>try{var _t=localStorage.getItem('pq_theme');if(_t)document.documentElement.setAttribute('data-theme',_t);if(_t==='custom'){var _c=JSON.parse(localStorage.getItem('pq_theme_custom')||'null');if(_c){for(var _k in _c.vars)document.documentElement.style.setProperty(_k,_c.vars[_k]);if(_c.deco)document.documentElement.setAttribute('data-deco','halloween');}}}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=Black+Ops+One&family=Oswald:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=Black+Ops+One&family=Oswald:wght@500&display=swap" rel="stylesheet" id="gl-fonts" media="print" onload="this.media='all'; window.__glFonts = true" onerror="window.__glFonts = true">
 <style>
 :root {
   --bg: #0f1419;
@@ -5586,7 +5586,7 @@ window.pqDedupeTop = function (products) {
 #gl-enter { outline: none; -webkit-tap-highlight-color: transparent; }
 #gl-enter:focus-visible #gl-enterBox { stroke: #fff; }
 </style>
-<div id="gl-boot" aria-label="Loading">
+<div id="gl-boot" aria-label="Loading"><script>requestAnimationFrame(() => requestAnimationFrame(() => { document.documentElement.style.background = ''; }));</script>
 <div class="gl-grid"></div>
 <canvas id="gl-embers"></canvas>
 <div class="gl-wrap">
@@ -5663,7 +5663,7 @@ window.pqDedupeTop = function (products) {
     </g>
 
     <g id="gl-load">
-      <rect x="336.5" y="1404" width="420" height="8" rx="4" fill="rgba(255,255,255,.10)"/>
+      <rect id="gl-barTrack" x="336.5" y="1404" width="420" height="8" rx="4" fill="rgba(255,255,255,.10)"/>
       <rect id="gl-barFill" x="336.5" y="1404" width="0" height="8" rx="4" fill="#ff2d17"/>
       <rect id="gl-barShine" x="336.5" y="1404" width="0" height="8" rx="4" fill="#ff6a50" opacity=".0" filter="url(#gl-redGlowSmall)"/>
       <text id="boot-status" x="546.5" y="1458" text-anchor="middle" font-family="Oswald, system-ui, sans-serif" font-weight="500" font-size="26" letter-spacing="5" fill="#808085">STARTING UP…</text>
@@ -5992,7 +5992,7 @@ function glWorker() {
     if (G.dark) { g.fillStyle = '#1d1d1d'; g.fill(P(G.darkD)); disc(G.dark.hole, '#000'); }
   }
   function size(z) {
-    ({ W, H, d, S, OX, OY } = z); K = S * d; cv.width = Math.round(W * d); cv.height = Math.round(H * d);
+    const same = spr && Math.abs(z.S - S) < 1e-4 && z.d === d; ({ W, H, d, S, OX, OY } = z); K = S * d; cv.width = Math.round(W * d); cv.height = Math.round(H * d); if (same) return;
     spr = { skull: sprite(-10, 0, 1113, 1110, g => { g.fillStyle = '#f4f4f2'; g.fill(P(D.skull)); }),
       eyes: [0, 1].map(l => sprite(-10, 0, 1113, 1110, g => { g.fillStyle = l ? 'rgb(255,42,18)' : 'rgb(42,9,6)'; D.red.forEach(x => g.fill(P(x))); })),
       glow: sprite(-60, -50, 1213, 1210, (g, k) => blurred(g, k, 16, '#ff2a12', q => D.red.forEach(x => q.fill(P(x)))), .5),
@@ -6087,17 +6087,19 @@ function glStartWorker() {
     glCv = document.createElement('canvas'); glCv.id = 'gl-cv'; let geo = glGeometry(); glCv.style.width = geo.W + 'px'; glCv.style.height = geo.H + 'px'; cvs.after(glCv); const off = glCv.transferControlToOffscreen();
     const init = { still: !!window.__glStill, T, MIN: MIN_SECONDS, skull: LOGO.skull, red: LOGO.red.map(p => p.d), contours: contourPaths.map(p => ({ d: p.getAttribute('d'), len: p.getTotalLength() })),
       gears: GEARS.map(g => ({ cx: g.cx, cy: g.cy, tip: g.tip, back: g.back, line: g.line, gap: g.gap, phase: g.phase, omega: g.omega, bodyIn: g.bodyIn, ring: g.ring, red: g.red, hub: g.hub, dark: g.dark, D: gearD(8, g.root, g.tip), redD: gearD(8, g.red.root, g.red.tip, 0.5, 0.36), darkD: g.dark ? gearD(8, g.dark.root, g.dark.tip, .5, .36) : '' })) };
-    let up = false; const back = why => { if (!glW) return; if (!document.getElementById('gl-boot')) { glW.terminate(); glW = null; return; } console.warn('boot worker', why); glW.terminate(); glW = null; if (glCv) glCv.remove(); ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = ''; }); glPlain(); };
+    let up = false; const back = why => { if (!glW) return; if (!document.getElementById('gl-boot')) { glW.terminate(); glW = null; return; } console.warn('boot worker', why); glW.terminate(); glW = null; if (glCv) glCv.remove(); ['gl-logo', 'gl-word', 'gl-barTrack', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = ''; }); glPlain(); };
     glW.onmessage = e => { const m = e.data; if (m.up) up = true; if (m.fail) back(m.fail); if (m.done) { window.__glFrames = m.frames; showEnter(MIN_SECONDS); doEnter(); } if (m.sized && glCv) { glCv.style.width = m.sized[0] + 'px'; glCv.style.height = m.sized[1] + 'px'; } if (m.drawn != null) window.__glDrawn = m.drawn; };
     glW.onerror = e => back(e.message || 'error'); setTimeout(() => { if (!up) back('did not start'); }, 2500);
     glW.postMessage({ init, cv: off, size: geo }, [off]);
-    ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = 'hidden'; });
-    addEventListener('resize', () => { if (!glW) return; if (!document.getElementById('gl-stage')) return; const z = glGeometry(); if (z.W === geo.W && z.H === geo.H && z.d === geo.d && Math.abs(z.S - geo.S) < 1e-6) return; geo = z; glW.postMessage({ size: z }); });
+    ['gl-logo', 'gl-word', 'gl-barTrack', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = 'hidden'; });
+    const follow = () => { if (!glW || !document.getElementById('gl-stage')) return; const z = glGeometry(); if (z.W === geo.W && z.H === geo.H && z.d === geo.d && Math.abs(z.S - geo.S) < 1e-4 && Math.abs(z.OX - geo.OX) < .3 && Math.abs(z.OY - geo.OY) < .3) return; geo = z; glW.postMessage({ size: z }); };
+    addEventListener('resize', follow); const fol = setInterval(() => { if (!glW) clearInterval(fol); else if (!entering) follow(); }, 120);
     if (appReady) glW.postMessage({ ready: true });
     return true;
   } catch (e) { console.warn('boot worker', e); if (glCv) glCv.remove(); glW = null; return false; }
 }
-const glFonts = () => Promise.race([document.fonts ? Promise.all([document.fonts.load("168px 'Black Ops One'"), document.fonts.load('500 46px Oswald')]).then(() => document.fonts.ready) : Promise.resolve(), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
+const glSheet = () => new Promise(r => { const t = setInterval(() => { if (window.__glFonts) { clearInterval(t); setTimeout(r, 0); } }, 30); setTimeout(() => { clearInterval(t); r(); }, 2500); });
+const glFonts = () => Promise.race([document.fonts ? glSheet().then(() => Promise.all([document.fonts.load("168px 'Black Ops One'"), document.fonts.load('500 46px Oswald')])).then(() => document.fonts.ready) : Promise.resolve(), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
 function glPlain() {   // drawn by the page itself, as before v1.235
   glFonts().then(() => { try { buildLetters(); } catch (e) { console.warn('boot letters', e); } start = performance.now() + 300; raf = requestAnimationFrame(loop); });
   render(0);
@@ -7145,7 +7147,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 238;
+const APP_BUILD = 239;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
