@@ -5574,6 +5574,11 @@ window.pqDedupeTop = function (products) {
 #gl-boot.gl-out { opacity: 0; transform: scale(1.02); pointer-events: none; transition: opacity 1s ease, transform 1.2s ease; }
 #gl-boot .gl-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 44px 44px; -webkit-mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%); mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%); }
 #gl-boot canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* v1.236: as wide as the whole window, scrollbar or not, so nothing shifts when the scrollbar appears */
+#gl-boot { right: auto; width: 100vw; }
+#gl-boot canvas#gl-cv { right: auto; bottom: auto; width: auto; height: auto; }
+#gl-boot .gl-black { position: absolute; inset: 0; background: #000; pointer-events: none; animation: gl-unblack .9s ease-out .1s both; }
+@keyframes gl-unblack { from { opacity: 1; } to { opacity: 0; } }
 #gl-boot .gl-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: max(3vmin, env(safe-area-inset-top)) 3vmin max(3vmin, env(safe-area-inset-bottom)); }
 #gl-boot svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; overflow: visible; }
 #gl-boot .gl-vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0,0,0,.75) 100%); }
@@ -5674,6 +5679,7 @@ window.pqDedupeTop = function (products) {
 </svg>
 </div>
 <div class="gl-vig"></div>
+<div class="gl-black"></div>
 </div>
 <script>
 (function () {
@@ -6046,8 +6052,8 @@ function glWorker() {
     step(t); draw(t); if (!told && ready && t >= D.MIN && barP >= .999) { told = true; postMessage({ done: true, frames }); } raf(loop);
   }
   onmessage = e => { const m = e.data; try {
-    if (m.init) { D = m.init; cv = m.cv; c = cv.getContext('2d'); let R = rng(7); for (let i = 0; i < 26; i++) SPK.push({ off: R(), vx: (R() - .5) * 260, vy: -80 - R() * 220, life: .35 + R() * .4, size: 1.2 + R() * 2.6 }); R = rng(42); for (let i = 0; i < 90; i++) EMB.push({ x: R(), off: R(), sp: .05 + R() * .12, sz: .6 + R() * 2.2, sway: 10 + R() * 40, ph: R() * 6.28, hue: R() }); size(m.size); draw(0); postMessage({ up: true }); start = performance.now(); if (!D.still) raf(loop); }
-    if (m.size && !m.init) size(m.size);
+    if (m.init) { D = m.init; cv = m.cv; c = cv.getContext('2d'); let R = rng(7); for (let i = 0; i < 26; i++) SPK.push({ off: R(), vx: (R() - .5) * 260, vy: -80 - R() * 220, life: .35 + R() * .4, size: 1.2 + R() * 2.6 }); R = rng(42); for (let i = 0; i < 90; i++) EMB.push({ x: R(), off: R(), sp: .05 + R() * .12, sz: .6 + R() * 2.2, sway: 10 + R() * 40, ph: R() * 6.28, hue: R() }); size(m.size); draw(0); postMessage({ up: true }); start = performance.now() + 300; if (!D.still) raf(loop); }
+    if (m.size && !m.init) { size(m.size); if (start) draw((performance.now() - start) / 1000); postMessage({ sized: [W, H] }); }
     if (m.letters) { letters = m.letters; wordAt = start && !D.still ? (performance.now() - start) / 1000 : 0; }
     if (m.ready) ready = true;
     if (m.at != null) { barP = m.bar || 0; draw(m.at); postMessage({ drawn: m.at }); }
@@ -6077,22 +6083,22 @@ function glStartWorker() {
   try { if (!new OffscreenCanvas(2, 2).getContext('2d')) return false; } catch { return false; }   // older Safari has it without 2d
   try {
     const url = URL.createObjectURL(new Blob(['(' + glWorker + ')()'], { type: 'text/javascript' })); glW = new Worker(url);
-    glCv = document.createElement('canvas'); glCv.id = 'gl-cv'; cvs.after(glCv); const off = glCv.transferControlToOffscreen();
+    glCv = document.createElement('canvas'); glCv.id = 'gl-cv'; let geo = glGeometry(); glCv.style.width = geo.W + 'px'; glCv.style.height = geo.H + 'px'; cvs.after(glCv); const off = glCv.transferControlToOffscreen();
     const init = { still: !!window.__glStill, T, MIN: MIN_SECONDS, skull: LOGO.skull, red: LOGO.red.map(p => p.d), contours: contourPaths.map(p => ({ d: p.getAttribute('d'), len: p.getTotalLength() })),
       gears: GEARS.map(g => ({ cx: g.cx, cy: g.cy, tip: g.tip, back: g.back, line: g.line, gap: g.gap, phase: g.phase, omega: g.omega, bodyIn: g.bodyIn, ring: g.ring, red: g.red, hub: g.hub, dark: g.dark, D: gearD(8, g.root, g.tip), redD: gearD(8, g.red.root, g.red.tip, 0.5, 0.36), darkD: g.dark ? gearD(8, g.dark.root, g.dark.tip, .5, .36) : '' })) };
     let up = false; const back = why => { if (!glW) return; console.warn('boot worker', why); glW.terminate(); glW = null; if (glCv) glCv.remove(); ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = ''; }); glPlain(); };
-    glW.onmessage = e => { const m = e.data; if (m.up) up = true; if (m.fail) back(m.fail); if (m.done) { window.__glFrames = m.frames; showEnter(MIN_SECONDS); doEnter(); } if (m.drawn != null) window.__glDrawn = m.drawn; };
+    glW.onmessage = e => { const m = e.data; if (m.up) up = true; if (m.fail) back(m.fail); if (m.done) { window.__glFrames = m.frames; showEnter(MIN_SECONDS); doEnter(); } if (m.sized && glCv) { glCv.style.width = m.sized[0] + 'px'; glCv.style.height = m.sized[1] + 'px'; } if (m.drawn != null) window.__glDrawn = m.drawn; };
     glW.onerror = e => back(e.message || 'error'); setTimeout(() => { if (!up) back('did not start'); }, 2500);
-    glW.postMessage({ init, cv: off, size: glGeometry() }, [off]);
+    glW.postMessage({ init, cv: off, size: geo }, [off]);
     ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = 'hidden'; });
-    addEventListener('resize', () => { if (glW) glW.postMessage({ size: glGeometry() }); });
+    addEventListener('resize', () => { if (!glW) return; const z = glGeometry(); if (z.W === geo.W && z.H === geo.H && z.d === geo.d && Math.abs(z.S - geo.S) < 1e-6) return; geo = z; glW.postMessage({ size: z }); });
     if (appReady) glW.postMessage({ ready: true });
     return true;
   } catch (e) { console.warn('boot worker', e); if (glCv) glCv.remove(); glW = null; return false; }
 }
 const glFonts = () => Promise.race([document.fonts ? Promise.all([document.fonts.load("168px 'Black Ops One'"), document.fonts.load('500 46px Oswald')]).then(() => document.fonts.ready) : Promise.resolve(), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
 function glPlain() {   // drawn by the page itself, as before v1.235
-  glFonts().then(() => { try { buildLetters(); } catch (e) { console.warn('boot letters', e); } start = performance.now(); raf = requestAnimationFrame(loop); });
+  glFonts().then(() => { try { buildLetters(); } catch (e) { console.warn('boot letters', e); } start = performance.now() + 300; raf = requestAnimationFrame(loop); });
   render(0);
 }
 if (glStartWorker()) glFonts().then(glLetters).catch(e => console.warn('boot letters', e)); else glPlain();
@@ -7138,7 +7144,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 235;
+const APP_BUILD = 236;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
