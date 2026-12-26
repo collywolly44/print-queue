@@ -6066,6 +6066,7 @@ function glGeometry() {
 }
 // the letters need the page's fonts, so they are drawn here once and handed over
 async function glLetters() {
+  if (!document.getElementById('gl-stage')) return;
   const z = glGeometry(), k = Math.min(3, Math.max(.5, z.S * z.d * 1.15)), F = "168px 'Black Ops One', Impact, sans-serif", F2 = "500 46px Oswald, system-ui, sans-serif";
   const m = $('gl-wordMeasure'), s = m.textContent, tool = document.createElement('canvas').getContext('2d'); tool.font = F; const fm = tool.measureText(s), asc = fm.fontBoundingBoxAscent || 168, desc = fm.fontBoundingBoxDescent || 42;
   const pic = async (w, h, fn) => { const c = document.createElement('canvas'); c.width = Math.ceil(w * k); c.height = Math.ceil(h * k); const g = c.getContext('2d'); g.scale(k, k); fn(g); return createImageBitmap(c); };
@@ -6086,12 +6087,12 @@ function glStartWorker() {
     glCv = document.createElement('canvas'); glCv.id = 'gl-cv'; let geo = glGeometry(); glCv.style.width = geo.W + 'px'; glCv.style.height = geo.H + 'px'; cvs.after(glCv); const off = glCv.transferControlToOffscreen();
     const init = { still: !!window.__glStill, T, MIN: MIN_SECONDS, skull: LOGO.skull, red: LOGO.red.map(p => p.d), contours: contourPaths.map(p => ({ d: p.getAttribute('d'), len: p.getTotalLength() })),
       gears: GEARS.map(g => ({ cx: g.cx, cy: g.cy, tip: g.tip, back: g.back, line: g.line, gap: g.gap, phase: g.phase, omega: g.omega, bodyIn: g.bodyIn, ring: g.ring, red: g.red, hub: g.hub, dark: g.dark, D: gearD(8, g.root, g.tip), redD: gearD(8, g.red.root, g.red.tip, 0.5, 0.36), darkD: g.dark ? gearD(8, g.dark.root, g.dark.tip, .5, .36) : '' })) };
-    let up = false; const back = why => { if (!glW) return; console.warn('boot worker', why); glW.terminate(); glW = null; if (glCv) glCv.remove(); ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = ''; }); glPlain(); };
+    let up = false; const back = why => { if (!glW) return; if (!document.getElementById('gl-boot')) { glW.terminate(); glW = null; return; } console.warn('boot worker', why); glW.terminate(); glW = null; if (glCv) glCv.remove(); ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = ''; }); glPlain(); };
     glW.onmessage = e => { const m = e.data; if (m.up) up = true; if (m.fail) back(m.fail); if (m.done) { window.__glFrames = m.frames; showEnter(MIN_SECONDS); doEnter(); } if (m.sized && glCv) { glCv.style.width = m.sized[0] + 'px'; glCv.style.height = m.sized[1] + 'px'; } if (m.drawn != null) window.__glDrawn = m.drawn; };
     glW.onerror = e => back(e.message || 'error'); setTimeout(() => { if (!up) back('did not start'); }, 2500);
     glW.postMessage({ init, cv: off, size: geo }, [off]);
     ['gl-logo', 'gl-word', 'gl-barFill', 'gl-barShine', 'gl-embers'].forEach(i => { $(i).style.visibility = 'hidden'; });
-    addEventListener('resize', () => { if (!glW) return; const z = glGeometry(); if (z.W === geo.W && z.H === geo.H && z.d === geo.d && Math.abs(z.S - geo.S) < 1e-6) return; geo = z; glW.postMessage({ size: z }); });
+    addEventListener('resize', () => { if (!glW) return; if (!document.getElementById('gl-stage')) return; const z = glGeometry(); if (z.W === geo.W && z.H === geo.H && z.d === geo.d && Math.abs(z.S - geo.S) < 1e-6) return; geo = z; glW.postMessage({ size: z }); });
     if (appReady) glW.postMessage({ ready: true });
     return true;
   } catch (e) { console.warn('boot worker', e); if (glCv) glCv.remove(); glW = null; return false; }
@@ -7144,7 +7145,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 236;
+const APP_BUILD = 238;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22287,7 +22288,7 @@ Rewrite it so it reads clearly:
     // Teaching: both can teach. Saved knowledge from Collin's own tests stays out of Quaid's list.
     const mjModes = () => ['new', ...(canFix() ? ['fix'] : []), ...(me === 'mark' ? [] : ['teach'])];
     // parts the PC builds before this one: the one it's building + earlier ones waiting (it goes in order of the request id)
-    const mjAhead = j => Object.values(mj.jobs || {}).filter(x => x && x.id && x.id !== j.id && (x.status === 'working' || ((x.status === 'new' || x.status === 'revise') && String(x.id) < String(j.id)))).length;
+    const mjAhead = j => Object.values(mj.jobs || {}).filter(x => x && x.id && x.id !== j.id && ((x.status === 'working' && x.phase !== 'uploading') || ((x.status === 'new' || x.status === 'revise') && String(x.id) < String(j.id)))).length;
     const mjMode = () => mjModes().includes(mj.form.mode) ? mj.form.mode : 'new';
     const mjKnowSees = e => e && !e.removed;   // v1.228: one modeler, one list for everyone
     const mjKnowFrom = e => { const j = (mj.jobs || {})[e.from]; return e.fromTitle && !(j && !mjSees(j)) ? e.fromTitle : ''; };   // never names a part Collin hid
@@ -22659,7 +22660,7 @@ Rewrite it so it reads clearly:
       if (j.hold === 'pause') return { k: j.status === 'working' ? 'working' : 'paused', label: 'Pausing…' };
       if (j.hold === 'resume') return { k: 'queued', label: 'Resuming…' };
       if (j.status === 'paused') return { k: 'paused', label: 'Paused' };
-      if (j.status === 'working') return { k: 'working', label: j.phase === 'researching' ? 'Researching' : 'Building' };
+      if (j.status === 'working') return { k: 'working', label: j.phase === 'researching' ? 'Researching' : j.phase === 'uploading' ? 'Sending files' : 'Building' };
       if (j.status === 'ready') return { k: 'ready', label: 'Ready' };
       if (j.status === 'needs_input') return { k: 'ask', label: 'Needs your answer' };
       if (j.status === 'failed') return { k: 'failed', label: "Couldn't build it" };
@@ -22692,7 +22693,7 @@ Rewrite it so it reads clearly:
       const teach = j.kind === 'teach', corr = teach && j.subtype === 'correction';
       const sub = [...(teach ? [corr ? 'Corrected version' : 'Teach'] : [j.kind === 'fix' ? 'Fix' : `1:${j.scale || 12}`, j.printer === 'resin' ? (j.kind === 'fix' ? 'for resin' : 'Resin') : (j.kind === 'fix' ? 'for FDM' : 'FDM')]), mjWho(j.createdBy), mjWhen(j.createdAt)].filter(Boolean).join(' · ');
       const act = mjCanAct(j);
-      const since = st.k === 'working' && j.startedAt ? ` <span data-mj-since="${esc(j.startedAt)}"></span>` : '';
+      const since = st.k === 'working' && j.startedAt && j.phase !== 'uploading' ? ` <span data-mj-since="${esc(j.startedAt)}"></span>` : '';
       let body = '';
       if (open) {
         const vid = mjFiles(j, 'video')[0], prev = mjFiles(j, 'preview')[0], more = mjFiles(j, 'image'), ord = ['stl', 'step', 'stp', '3mf'], dls = mjFiles(j, 'file').sort((x, y) => ord.indexOf(mjExt(x.n)) - ord.indexOf(mjExt(y.n)));
@@ -22707,7 +22708,9 @@ Rewrite it so it reads clearly:
           ${st.k === 'ask' ? `<div class="mj-q"><b>The modeler has a question</b><p>${esc(j.question || 'It needs more detail to finish this part.')}</p></div>${act ? ask('Your answer', 'Type your answer…', 'Send answer') : `<p class="mj-note">Waiting for ${esc(mjWho(j.createdBy))} to answer.</p>`}` : ''}
           ${(vid || prev) ? `<div class="mj-media${vid && prev ? '' : ' one'}">${vid ? `<video data-mj-file="${esc(vid.id)}" controls loop muted playsinline${mjPhone() ? ' preload="metadata"' : ' autoplay'} title="360 view"></video>` : ''}${prev ? `<img data-mj-file="${esc(prev.id)}" data-mj-zoom alt="Preview of ${esc(j.title)}" title="Tap to see it bigger">` : ''}</div>` : ''}
           ${more.length ? `<div class="mj-more">${more.map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}
-          ${st.k === 'working' ? (j.phase === 'researching'
+          ${st.k === 'working' ? (j.phase === 'uploading'
+            ? `<p class="mj-note"><b>It's done.</b> The PC is sending the files here now${j.phaseNote ? `: ${esc(j.phaseNote)}` : ''}. Big jobs can take a while. You can leave this page, but don't restart the PC.</p>`
+            : j.phase === 'researching'
             ? `<p class="mj-note">The modeler is researching this part first: looking up photos and how the real one is built, so it gets the details right.${j.phaseNote ? ` <b>Now:</b> ${esc(j.phaseNote)}` : ''}</p>`
             : `<p class="mj-note">The modeler is building this part now. The preview shows up here when it's done.</p>`) : ''}
           ${st.k === 'paused' && !j.hold ? `<p class="mj-note"><b>Paused${j.pausedAt ? ' ' + esc(mjWhen(j.pausedAt)) : ''}.</b> ${j.workedMin != null ? `It worked on this for ${esc(mjSpan(Math.max(1, j.workedMin) * 60000))}. Everything it has done is kept, and Resume carries on from there.` : "It hasn't started on this one. Resume puts it back in line."} Other parts go ahead while this one waits.</p>` : ''}
@@ -22741,7 +22744,7 @@ Rewrite it so it reads clearly:
             ${refs.filter(f => f.fb == null).length ? `<div class="mj-refs">${refs.filter(f => f.fb == null).map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}
             ${fb.length ? `<h4>Changes asked for</h4><ol>${fb.map((x, i) => { const ps = refs.filter(f => f.fb === i); return `<li>${esc(mjFbText(x))}${ps.length ? `<div class="mj-refs mj-fbref">${ps.map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}${(xs => xs.length ? `<ul class="mj-orig">${xs.map(m => `<li><span class="mj-fn">${esc(m.n)}</span><small>${fmtSize(m.s || 0)}</small><button class="btn small" data-mj-dl="${esc(m.id)}">Download</button></li>`).join('')}</ul>` : '')(mjArr(j.parts).filter(m => m.fb === i))}</li>`; }).join('')}</ol>` : ''}
           </details>
-          ${act ? `<div class="mj-acts">${!j.hold && mjCanPause() && ['working', 'queued', 'waiting'].includes(st.k) ? `<button class="btn small" data-mj-hold="pause">❚❚&nbsp; Pause${st.k === 'working' ? ' this build' : ''}</button>` : ''}${st.k === 'paused' && !j.hold ? '<button class="btn primary" data-mj-hold="resume">▶&nbsp; Resume</button>' : ''}${me === 'collin' ? `<button class="btn ${j.hidden ? '' : 'flat '}small" data-mj-hide="${j.hidden ? '' : '1'}" title="${j.hidden ? 'Quaid and Mark see it again' : 'Move it to your Hidden tab. Quaid and Mark stop seeing it'}">${j.hidden ? 'Unhide' : 'Hide'}</button>` : ''}${st.k !== 'working' ? `<button class="btn flat small mj-rm" data-mj-rm="${esc(j.id)}">Remove</button>` : ''}${mjSizeHTML(j)}</div>` : ''}
+          ${act ? `<div class="mj-acts">${!j.hold && j.phase !== 'uploading' && mjCanPause() && ['working', 'queued', 'waiting'].includes(st.k) ? `<button class="btn small" data-mj-hold="pause">❚❚&nbsp; Pause${st.k === 'working' ? ' this build' : ''}</button>` : ''}${st.k === 'paused' && !j.hold ? '<button class="btn primary" data-mj-hold="resume">▶&nbsp; Resume</button>' : ''}${me === 'collin' ? `<button class="btn ${j.hidden ? '' : 'flat '}small" data-mj-hide="${j.hidden ? '' : '1'}" title="${j.hidden ? 'Quaid and Mark see it again' : 'Move it to your Hidden tab. Quaid and Mark stop seeing it'}">${j.hidden ? 'Unhide' : 'Hide'}</button>` : ''}${st.k !== 'working' ? `<button class="btn flat small mj-rm" data-mj-rm="${esc(j.id)}">Remove</button>` : ''}${mjSizeHTML(j)}</div>` : ''}
         </div>`;
       }
       return `<div class="mj-job st-${st.k}${open ? ' open' : ''}" data-mj-id="${esc(j.id)}">
@@ -22869,7 +22872,7 @@ Rewrite it so it reads clearly:
       }
       const fix = mjMode() === 'fix', teach = mjMode() === 'teach', most = mjMost();
       const modeEl = form.querySelector('#mj-mode'); if (modeEl) modeEl.innerHTML = mjModes().map(m => seg('mode', m, mjMode(), { new: 'New part', fix: 'Fix a file', teach: 'Teach it' }[m])).join('');
-      const scaleEl = form.querySelector('#mj-scale'); if (scaleEl) scaleEl.innerHTML = seg('scale', 12, f.scale, '1:12') + seg('scale', 18, f.scale, '1:18');
+      const scaleEl = form.querySelector('#mj-scale'); if (scaleEl) scaleEl.innerHTML = seg('scale', 11, f.scale, '1:11') + seg('scale', 12, f.scale, '1:12') + seg('scale', 18, f.scale, '1:18');
       const modelsEl = form.querySelector('#mj-models');
       if (modelsEl) modelsEl.innerHTML = mj.models.map((m, i) => `<div class="mj-mf"><span class="mj-fn" title="${esc(m.name)}">${esc(m.name)}</span><small>${fmtSize(m.file.size)}</small><button type="button" class="btn flat small" data-mj-unmodel="${i}" aria-label="Remove ${esc(m.name)}">×</button></div>`).join('')
         + (mj.models.length < most ? `<label class="mj-add mj-add-model">＋<small>Add file</small><input type="file" id="mj-model-file" accept=".stl,.3mf,.step,.stp,.obj" multiple hidden></label>` : '');
@@ -22884,8 +22887,9 @@ Rewrite it so it reads clearly:
       const pc = mj.pc, on = !!(pc && Date.now() - (+pc.beat || 0) < MJ_ONLINE);
       el.className = 'mj-pc ' + (on ? (pc.worker === 'stopped' ? 'warn' : 'on') : 'off');
       const wait = on ? +pc.waiting || 0 : 0;
-      if (on && pc.worker !== 'stopped' && pc.building) el.className += ' busy';
-      el.innerHTML = on ? `<i></i><span><b>${pc.worker !== 'stopped' && pc.building ? 'Modeler is busy' : 'Modeler PC is on'}</b><small>${pc.worker === 'stopped' ? "but the modeler program isn't running" : pc.building ? (() => { const b = Object.values(mj.jobs || {}).find(x => x && x.status === 'working'); return b && mjSees(b) ? `${b.phase === 'researching' ? 'researching' : 'building'} “${esc(b.title || 'a part')}”` : 'building a part'; })() + (wait ? ` · ${wait} more waiting` : '') : 'ready for requests'}</small></span>`
+      const nowB = Object.values(mj.jobs || {}).some(x => x && x.status === 'working' && x.phase !== 'uploading'), up = (x => x && !mjSees(x) ? { title: '', phaseNote: x.phaseNote } : x)(Object.values(mj.jobs || {}).find(x => x && x.status === 'working' && x.phase === 'uploading'));
+      if (on && pc.worker !== 'stopped' && (pc.building || nowB || up)) el.className += ' busy';
+      el.innerHTML = on ? `<i></i><span><b>${pc.worker !== 'stopped' && (pc.building || nowB || up) ? 'Modeler is busy' : 'Modeler PC is on'}</b><small>${pc.worker === 'stopped' ? "but the modeler program isn't running" : nowB || (pc.building && !up) ? (() => { const b = Object.values(mj.jobs || {}).find(x => x && x.status === 'working' && x.phase !== 'uploading'); return b && mjSees(b) ? `${b.phase === 'researching' ? 'researching' : 'building'} “${esc(b.title || 'a part')}”` : 'building a part'; })() + (wait ? ` · ${wait} more waiting` : '') : up ? `sending “${esc(up.title || 'a part')}”${up.phaseNote ? ' · ' + esc(up.phaseNote) : ''}` : 'ready for requests'}</small></span>`
         : `<i></i><span><b>Modeler PC is off</b><small>${pc && pc.beat ? 'last seen ' + esc(mjWhen(+pc.beat)) : 'not connected yet'}</small></span>`;
     }
     function mjDrawJobs() {
