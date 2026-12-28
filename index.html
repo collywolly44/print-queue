@@ -7158,7 +7158,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 248;
+const APP_BUILD = 249;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -22317,6 +22317,9 @@ Rewrite it so it reads clearly:
     function mjSees(j) { return !!j && (!mjHid(j) || me === 'collin'); }   // v1.222: everyone sees every part, except the ones Collin hid (v1.227)
     // who can change / retry / answer / remove / correct a part
     function mjCanAct(j) { const by = j && j.createdBy; return me === 'collin' || by === me || (me === 'quaid' && by !== 'collin' && by !== 'mark'); }
+    // v1.249: anyone can ask for a change on any finished part they see. Its question, or a build that didn't work, goes to who made it
+    // or who asked for that change. Remove, pause, move and teach decisions stay with mjCanAct.
+    const mjCanAsk = (j, k) => mjCanAct(j) || (!!j && ['collin', 'quaid', 'mark'].includes(me) && mjSees(j) && !['teach', 'plan'].includes(j.kind) && (k === 'ready' || ((k === 'ask' || k === 'failed') && j.revisedBy === me)));
     // Teaching: both can teach. Saved knowledge from Collin's own tests stays out of Quaid's list.
     const mjModes = () => ['new', ...(canFix() ? ['fix'] : []), ...(me === 'mark' ? [] : ['teach'])];
     // parts the PC builds before this one: the one it's building + earlier ones waiting (it goes in order of the request id)
@@ -22521,6 +22524,7 @@ Rewrite it so it reads clearly:
       const j = mj.jobs && mj.jobs[id]; text = String(text || '').trim();
       const pics = mj.fbPics[id] || [], ours = mjFbFiles(id);
       if (!j || (!text && !pics.length)) return;
+      if (!['ready', 'ask', 'failed', 'list'].includes(mjState(j).k)) { toast(`${mjWho(j.revisedBy) || 'Someone'} just asked for a change on this one. Wait for it to finish, then send yours.`); if (btn) btn.disabled = false; return; }
       const n = mjArr(j.feedback).length, refs = mjArr(j.refs), used = new Set(refs.map(r => String(r.n || '').toLowerCase())), put = [], parts = [];
       const label = btn ? btn.textContent : '';
       try {
@@ -22540,7 +22544,7 @@ Rewrite it so it reads clearly:
         }
         const full = (text || 'See the photos.') + (put.length ? '\nPhotos: ' + put.map(m => m.n).join(', ') : '') + (parts.length ? '\nOur files: ' + parts.map(m => 'input/' + m.n).join(', ') : '');
         const at = new Date().toISOString(), fb = [...mjArr(j.feedback), full];
-        const up = { ['jobs/' + id + '/feedback']: fb, ['jobs/' + id + '/status']: 'revise', ['jobs/' + id + '/rev']: (+j.rev || 0) + 1, ['jobs/' + id + '/revisedAt']: at, ['jobs/' + id + '/revisedBy']: me, ['jobs/' + id + '/batch']: null, ['queue/' + id]: true };
+        const up = { ['jobs/' + id + '/feedback']: fb, ['jobs/' + id + '/status']: 'revise', ['jobs/' + id + '/rev']: (+j.rev || 0) + 1, ['jobs/' + id + '/revisedAt']: at, ['jobs/' + id + '/revisedBy']: me, ['jobs/' + id + '/fbBy/' + n]: me, ['jobs/' + id + '/batch']: null, ['queue/' + id]: true };
         if (put.length) up['jobs/' + id + '/refs'] = JSON.parse(JSON.stringify([...refs, ...put]));
         if (parts.length) up['jobs/' + id + '/parts'] = JSON.parse(JSON.stringify([...mjArr(j.parts), ...parts]));
         await window._fb.dbMod.update(mjRef(), up);
@@ -22882,7 +22886,7 @@ Rewrite it so it reads clearly:
       const p = mjProj(mj.proj); if (!p || !mjCanAct(p)) return;
       const D = mj.allDraft || (mj.allDraft = {}), d = D[p.id] || (D[p.id] = { text: '', off: {}, rule: false, pics: [] });
       const why = { working: 'being built now', queued: 'in line', waiting: 'in line', paused: 'paused', ask: 'waiting for your answer', failed: "couldn't be built" };
-      const rows = mjProjState(p).ms.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map(j => { const k = mjState(j).k; return { j, ok: k === 'ready' && mjCanAct(j), no: k !== 'ready' ? why[k] || 'not finished' : "not yours to change" }; });
+      const rows = mjProjState(p).ms.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map(j => { const k = mjState(j).k; return { j, ok: k === 'ready' && mjCanAsk(j, k), no: k !== 'ready' ? why[k] || 'not finished' : "not yours to change" }; });
       const can = rows.filter(r => r.ok), on = () => can.filter(r => !d.off[r.j.id]); let busy = false;
       openModal(`<button class="icon-btn x" data-close title="Close">✕</button><h3>Change all models</h3><p class="mj-sub">${esc(p.title)}</p>
         <label class="mj-lab" for="mj-at">What should change?</label><textarea class="mj-in" id="mj-at" rows="4" maxlength="3000" placeholder="e.g. make the ground plate 6 mm thick">${esc(d.text)}</textarea>
@@ -22926,7 +22930,7 @@ Rewrite it so it reads clearly:
         for (const j of live) {
           const n = mjArr(j.feedback).length, refs = mjArr(j.refs), used = new Set([...refs, ...mjArr(j.models), ...mjArr(j.parts)].map(r => String(r.n || '').toLowerCase()));
           const mine = put.map(m => { const nm = `change${n + 1}_` + m.n, dot = nm.lastIndexOf('.'), stem = dot > 0 ? nm.slice(0, dot) : nm, ext = dot > 0 ? nm.slice(dot) : ''; let name = nm; for (let k = 2; used.has(name.toLowerCase()); k++) name = stem + '-' + k + ext; used.add(name.toLowerCase()); return { ...m, n: name, fb: n }; });
-          const k = 'jobs/' + j.id + '/'; Object.assign(up, { [k + 'feedback']: [...mjArr(j.feedback), (text || 'See the photos.') + (mine.length ? '\nPhotos: ' + mine.map(m => m.n).join(', ') : '')], [k + 'status']: 'revise', [k + 'rev']: (+j.rev || 0) + 1, [k + 'revisedAt']: at, [k + 'revisedBy']: me, [k + 'batch']: live.length > 1 ? batch : null, ['queue/' + j.id]: true });
+          const k = 'jobs/' + j.id + '/'; Object.assign(up, { [k + 'feedback']: [...mjArr(j.feedback), (text || 'See the photos.') + (mine.length ? '\nPhotos: ' + mine.map(m => m.n).join(', ') : '')], [k + 'status']: 'revise', [k + 'rev']: (+j.rev || 0) + 1, [k + 'revisedAt']: at, [k + 'revisedBy']: me, [k + 'fbBy/' + n]: me, [k + 'batch']: live.length > 1 ? batch : null, ['queue/' + j.id]: true });
           if (mine.length) up[k + 'refs'] = JSON.parse(JSON.stringify([...refs, ...mine]));
         }
         const lines = rule ? text.split('\n').map(x => x.trim()).filter(Boolean) : [], had = mjArr(p.shared); if (lines.length) up['projects/' + pid + '/shared'] = [...had, ...lines.filter(x => !had.includes(x))].slice(0, 40);
@@ -23066,7 +23070,7 @@ Rewrite it so it reads clearly:
       const st = mjState(j), plan = j.kind === 'plan', open = plan || mj.open === j.id, fb = mjArr(j.feedback), refs = mjArr(j.refs);
       const teach = j.kind === 'teach', corr = teach && j.subtype === 'correction';
       const sub = [...(plan ? ['List of models'] : teach ? [corr ? 'Corrected version' : 'Teach'] : [j.kind === 'fix' ? 'Fix' : `1:${j.scale || 12}`, j.printer === 'resin' ? (j.kind === 'fix' ? 'for resin' : 'Resin') : (j.kind === 'fix' ? 'for FDM' : 'FDM')]), mjWho(j.createdBy), mjWhen(j.createdAt), !mj.proj && mjProjOf(j) ? 'in ' + mjProjOf(j).title : ''].filter(Boolean).join(' · ');
-      const act = mjCanAct(j);
+      const act = mjCanAct(j), can = mjCanAsk(j, st.k);
       const since = st.k === 'working' && j.startedAt && j.phase !== 'uploading' ? ` <span data-mj-since="${esc(j.startedAt)}"></span>` : '';
       let body = plan ? mjPlanBody(j, st, act) : '';
       if (open && !plan) {
@@ -23079,7 +23083,7 @@ Rewrite it so it reads clearly:
         const lessons = mjArr(j.lessons).map(mjLesson), lst = j.lessonState || {};
         const ask = (label, ph, btn) => `<div class="mj-fb"><label for="mj-fb-${esc(j.id)}">${label}</label><textarea id="mj-fb-${esc(j.id)}" data-mj-draft="${esc(j.id)}" rows="2" placeholder="${ph}">${draft}</textarea><div class="mj-photos mj-fbpics" data-mj-fbpics="${esc(j.id)}">${mjFbPicsHTML(j.id)}</div><button class="btn primary" data-mj-send="${esc(j.id)}">${btn}</button></div>`;
         body = `<div class="mj-body">
-          ${st.k === 'ask' ? `<div class="mj-q"><b>The modeler has a question</b><p>${esc(j.question || 'It needs more detail to finish this part.')}</p></div>${act ? ask('Your answer', 'Type your answer…', 'Send answer') : `<p class="mj-note">Waiting for ${esc(mjWho(j.createdBy))} to answer.</p>`}` : ''}
+          ${st.k === 'ask' ? `<div class="mj-q"><b>The modeler has a question</b><p>${esc(j.question || 'It needs more detail to finish this part.')}</p></div>${can ? ask('Your answer', 'Type your answer…', 'Send answer') : `<p class="mj-note">Waiting for ${esc(mjWho(mjArr(j.feedback).length && j.revisedBy || j.createdBy))} to answer.</p>`}` : ''}
           ${(vid || prev) ? `<div class="mj-media${vid && prev ? '' : ' one'}">${vid ? `<div class="mj-vid"><video data-mj-file="${esc(vid.id)}" loop muted playsinline${mjPhone() ? ' preload="metadata"' : ' autoplay'} title="360 view"></video><button type="button" class="mj-play" data-mj-play aria-label="Play the video"><i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2z"/></svg></i></button>${mjPhone() ? '<button type="button" class="mj-vfs" data-mj-vfs aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>' : ''}</div>` : ''}${prev ? `<img data-mj-file="${esc(prev.id)}" data-mj-zoom alt="Preview of ${esc(j.title)}" title="Tap to see it bigger">` : ''}</div>` : ''}
           ${more.length ? `<div class="mj-more">${more.map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}
           ${st.k === 'working' ? (j.phase === 'uploading'
@@ -23111,10 +23115,10 @@ Rewrite it so it reads clearly:
           ${dls.some(f => !f.id) ? `<p class="mj-note mj-pcnote">These files are kept on the modeler PC. Press Download and it sends the file over, so the PC has to be on.</p>` : ''}
           ${mjGuideHTML(j)}
           ${me === 'collin' && !teach && lessons.length ? `<div class="mj-box mj-learn"><h4>Lessons it suggests</h4><ul class="mj-lessons">${lessons.map((l, i) => { const s = lst[i]; return `<li><div><p>${esc(l.text)}</p>${l.useWhen ? `<small>Use it when: ${esc(l.useWhen)}</small>` : ''}</div>${!s ? `<span class="mj-lb"><button class="btn small" data-mj-lkeep="${i}">Keep</button><button class="btn flat small" data-mj-ldrop="${i}">Dismiss</button></span>` : `<span class="mj-ls ${s === 'dismissed' ? 'off' : ''}">${s === 'dismissed' ? 'Dismissed' : 'Kept'}</span>`}</li>`; }).join('')}</ul><p class="mj-note">Only lessons you keep are remembered.</p></div>` : ''}
-          ${st.k === 'ready' && !teach && act ? ask('Want something changed?', 'What should change? e.g. make the latch bigger', 'Request changes') : ''}
+          ${st.k === 'ready' && !teach && can ? ask('Want something changed?', 'What should change? e.g. make the latch bigger', 'Request changes') : ''}
           ${st.k === 'ready' && teach && !saved && !j.discarded && decide ? ask('Not quite?', 'What did it get wrong? e.g. the frames press together, there are no screws', 'Send') : ''}
           ${st.k === 'ready' && !teach && me !== 'mark' && act ? `<button class="btn small mj-corr" data-mj-corr="${esc(j.id)}">Send a corrected version</button>` : ''}
-          ${st.k === 'failed' && act ? ask('Try again', 'Add a note that could help, e.g. simpler handle, real size is 30 cm tall', 'Try again') : ''}
+          ${st.k === 'failed' && can ? ask('Try again', 'Add a note that could help, e.g. simpler handle, real size is 30 cm tall', 'Try again') : ''}
           <details class="mj-req"${done ? '' : ' open'}><summary>The request${fb.length ? ` · ${fb.length} change${fb.length === 1 ? '' : 's'} asked for` : ''}</summary>
             ${j.from && (mj.jobs || {})[j.from] ? `<p class="mj-note">Taken out of "${esc(mj.jobs[j.from].title)}"</p>` : ''}
             ${corr && j.ofTitle ? `<p class="mj-note">Corrected version of "${esc(j.ofTitle)}"</p>` : ''}
@@ -23122,7 +23126,7 @@ Rewrite it so it reads clearly:
             ${j.notes ? `<p>${esc(j.notes)}</p>` : '<p class="dim">No notes.</p>'}
             ${teach && j.useWhen ? `<p class="mj-uw">Use it when: ${esc(j.useWhen)}</p>` : ''}
             ${refs.filter(f => f.fb == null).length ? `<div class="mj-refs">${refs.filter(f => f.fb == null).map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}
-            ${fb.length ? `<h4>Changes asked for</h4><ol>${fb.map((x, i) => { const ps = refs.filter(f => f.fb === i); return `<li>${esc(mjFbText(x))}${ps.length ? `<div class="mj-refs mj-fbref">${ps.map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}${(xs => xs.length ? `<ul class="mj-orig">${xs.map(m => `<li><span class="mj-fn">${esc(m.n)}</span><small>${fmtSize(m.s || 0)}</small><button class="btn small" data-mj-dl="${esc(mjFid(m))}">Download</button></li>`).join('')}</ul>` : '')(mjArr(j.parts).filter(m => m.fb === i))}</li>`; }).join('')}</ol>` : ''}
+            ${fb.length ? `<h4>Changes asked for</h4><ol>${fb.map((x, i) => { const ps = refs.filter(f => f.fb === i); return `<li>${esc(mjFbText(x))}${(j.fbBy || {})[i] ? ` <small class="dim">${esc(mjWho(j.fbBy[i]))}</small>` : ''}${ps.length ? `<div class="mj-refs mj-fbref">${ps.map(f => `<img data-mj-file="${esc(f.id)}" data-mj-zoom alt="${esc(f.n)}">`).join('')}</div>` : ''}${(xs => xs.length ? `<ul class="mj-orig">${xs.map(m => `<li><span class="mj-fn">${esc(m.n)}</span><small>${fmtSize(m.s || 0)}</small><button class="btn small" data-mj-dl="${esc(mjFid(m))}">Download</button></li>`).join('')}</ul>` : '')(mjArr(j.parts).filter(m => m.fb === i))}</li>`; }).join('')}</ol>` : ''}
           </details>
           ${act ? `<div class="mj-acts">${!j.hold && j.phase !== 'uploading' && mjCanPause() && ['working', 'queued', 'waiting'].includes(st.k) ? `<button class="btn small" data-mj-hold="pause">❚❚&nbsp; Pause${st.k === 'working' ? ' this build' : ''}</button>` : ''}${st.k === 'paused' && !j.hold ? '<button class="btn primary" data-mj-hold="resume">▶&nbsp; Resume</button>' : ''}${me === 'collin' ? `<button class="btn ${j.hidden ? '' : 'flat '}small" data-mj-hide="${j.hidden ? '' : '1'}" title="${j.hidden ? 'Quaid and Mark see it again' : 'Move it to your Hidden tab. Quaid and Mark stop seeing it'}">${j.hidden ? 'Unhide' : 'Hide'}</button>` : ''}${!teach ? `<button class="btn flat small" data-mj-put="${esc(j.id)}">${mjProjOf(j) ? 'Move' : 'Put in a project'}</button>` : ''}${st.k !== 'working' ? `<button class="btn flat small mj-rm" data-mj-rm="${esc(j.id)}">Remove</button>` : ''}${mjSizeHTML(j)}</div>` : ''}
         </div>`;
