@@ -7203,7 +7203,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 260;
+const APP_BUILD = 261;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -14995,12 +14995,15 @@ const PFZip = (() => {
 async function pfInfo(file) {
   const z = await PFZip.open(file), ps = JSON.parse(await PFZip.text(z, 'Metadata/project_settings.config') || 'null'); if (!ps || !Array.isArray(ps.filament_colour)) throw new Error('not made in Bambu Studio, so it has no colors to set');
   const all = ps.filament_colour.map(c => '#' + String(c).replace('#', '').slice(0, 6).toUpperCase()), used = new Set(), ms = await PFZip.text(z, 'Metadata/model_settings.config') || '';
-  const cnt = {}; for (const m of ms.matchAll(/key="extruder" value="(\d+)"/g)) { const n = Math.max(1, +m[1]); used.add(n); cnt[n] = (cnt[n] || 0) + 1; }
+  // already sliced ("Name.gcode.3mf"): only the printer's commands are in it, no model. Which filaments it uses, and how much, is in slice_info
+  const shut = z.list.some(x => /\.gcode$/i.test(x.name)) && !z.list.some(x => /^3D\/Objects\/.+\.model$/i.test(x.name)), cnt = {};
+  if (shut) for (const t of (await PFZip.text(z, 'Metadata/slice_info.config') || '').matchAll(/<filament [^>]*>/g)) { const n = +(/\bid="(\d+)"/.exec(t[0]) || [])[1], g = parseFloat((/\bused_g="([\d.]+)"/.exec(t[0]) || [])[1]) || 0; if (n) { used.add(n); cnt[n] = (cnt[n] || 0) + g + .001; } }
+  if (!used.size) for (const m of ms.matchAll(/key="extruder" value="(\d+)"/g)) { const n = Math.max(1, +m[1]); used.add(n); cnt[n] = (cnt[n] || 0) + 1; }
   if (all.length > 1) for (const x of z.list) if (/\.model$/i.test(x.name)) {      // painted parts: the colors sit in the triangles
     let b = await PFZip.blob(z, x); let st = b.stream(); if (x.m === 8) st = st.pipeThrough(new DecompressionStream('deflate-raw')); const rd = st.pipeThrough(new TextDecoderStream()).getReader(), seen = new Set(); let keep = '';
     for (;;) { const { value, done } = await rd.read(); if (done) break; const t = keep + value; for (const m of t.matchAll(/paint_color="([0-9A-Fa-f]+)"/g)) if (!seen.has(m[1])) { seen.add(m[1]); pfPaint(m[1], used); } keep = t.slice(-4000).replace(/^[\s\S]*"/, '"'); if (seen.size > 60000) break; }
   }
-  const slots = [...used].filter(i => i >= 1 && i <= all.length).sort((a, b) => a - b); const base = +(Object.entries(cnt).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || [1])[0]; return { z, ps, all, base, slots: slots.length ? slots : [1], sliced: z.list.some(x => /\.gcode$/i.test(x.name)), plates: z.list.filter(x => /Metadata\/plate_\d+\.png$/.test(x.name)).length, type: Array.isArray(ps.filament_settings_id) ? ps.filament_settings_id : [] };
+  const slots = [...used].filter(i => i >= 1 && i <= all.length).sort((a, b) => a - b); const base = +(Object.entries(cnt).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || [1])[0]; return { z, ps, all, base, shut, q: shut && slots.length > 1 ? pfPurgeBits(ps) : null, slots: slots.length ? slots : [1], sliced: z.list.some(x => /\.gcode$/i.test(x.name)), plates: z.list.filter(x => /Metadata\/plate_\d+\.png$/.test(x.name)).length, type: Array.isArray(ps.filament_settings_id) ? ps.filament_settings_id : [] };
 }
 function pfPaint(code, out) {      // Bambu's code for one painted triangle, read from the back: how it is split, and the filament of each piece
   const n = [...code].reverse().map(c => parseInt(c, 16)); let i = 0; const go = d => { if (i >= n.length || d > 12) return; const x = n[i++], split = x & 3; if (split) { for (let k = 0; k <= split; k++) go(d + 1); return; } let s = x >> 2; if (s === 3) { s = 3; while (i < n.length) { const y = n[i++]; s += y; if (y !== 15) break; } } if (s) out.add(s); }; go(0);
@@ -15036,9 +15039,15 @@ function pfPurge(ps, old, map) {
   }
   if (any) ps.flush_volumes_matrix = M.map(String); return any;
 }
+const pfPurgeBits = ps => JSON.parse(JSON.stringify({ flush_volumes_matrix: ps.flush_volumes_matrix, nozzle_flush_dataset: ps.nozzle_flush_dataset, nozzle_volume: ps.nozzle_volume, filament_is_support: ps.filament_is_support, printer_model: ps.printer_model }));
+// a sliced file purges what it was sliced for. How much is missing for the new colors: [it has, it needs], or null when it is enough
+function pfShort(q, all, slots, map) {
+  if (!q || !Array.isArray(Object.values(q.flush_volumes_matrix || {}))) return null; const o = { ...q, flush_volumes_matrix: Object.values(q.flush_volumes_matrix) }, was = o.flush_volumes_matrix.map(Number), n = all.length; if (!pfPurge(o, all, map)) return null; let b = null;
+  for (const i of slots) for (const j of slots) if (i !== j) { const a = was[(i - 1) * n + j - 1], c = +o.flush_volumes_matrix[(i - 1) * n + j - 1]; if (c > a * 1.1 && c - a > 25 && (!b || c - a > b[1] - b[0])) b = [a, c]; } return b;
+}
 // the same 3MF in other colors: {filament number: '#RRGGBB'}
-async function pfRecolor(inf, map) {
-  const { z } = inf, put = new Map(), ps = JSON.parse(JSON.stringify(inf.ps)), set = k => { if (Array.isArray(ps[k])) for (const [i, h] of Object.entries(map)) if (ps[k][i - 1] !== undefined) ps[k][i - 1] = h; }; set('filament_colour'); set('filament_multi_colour'); pfPurge(ps, inf.all, map); put.set('Metadata/project_settings.config', JSON.stringify(ps, null, 4) + '\n');
+async function pfRecolor(inf, map, pics) {
+  const { z } = inf, put = new Map(pics || []), ps = JSON.parse(JSON.stringify(inf.ps)), set = k => { if (Array.isArray(ps[k])) for (const [i, h] of Object.entries(map)) if (ps[k][i - 1] !== undefined) ps[k][i - 1] = h; }; set('filament_colour'); set('filament_multi_colour'); if (!inf.shut) pfPurge(ps, inf.all, map); put.set('Metadata/project_settings.config', JSON.stringify(ps, null, 4) + '\n');
   const si = await PFZip.text(z, 'Metadata/slice_info.config'); if (si && /<filament /.test(si)) put.set('Metadata/slice_info.config', si.replace(/<filament [^>]*>/g, t => { const id = (/\bid="(\d+)"/.exec(t) || [])[1]; return map[id] ? t.replace(/\bcolor="[^"]*"/, `color="${map[id]}"`) : t; }));
   for (const x of z.list) if (/^Metadata\/plate_\d+\.json$/.test(x.name)) { try { const j = JSON.parse(await PFZip.text(z, x)); if (Array.isArray(j.filament_colors) && Array.isArray(j.filament_ids)) { j.filament_ids.forEach((id, k) => { if (map[id + 1] && j.filament_colors[k] !== undefined) j.filament_colors[k] = map[id + 1]; }); put.set(x.name, JSON.stringify(j)); } } catch {} }
   return PFZip.change(z, put);
@@ -15091,7 +15100,7 @@ window.PF = (() => {
   function farInfo(f) {
     if (!M.info.has(f)) M.info.set(f, (async () => {
       const k = hk(f.path), x = await getL('i/' + k); if (!x) { M.info.delete(f); ask(f, k); return { wait: true }; } if (x.e) return { err: x.e, at: x.t, size: x.z };
-      let pic = null; if (typeof x.pic === 'string' && /^data:image\//.test(x.pic)) { const im = new Image(); im.src = x.pic; await im.decode().then(() => { pic = im; }, () => {}); } return { all: arr(x.a), base: x.b, slots: arr(x.s), sliced: !!x.g, plates: x.p || 1, pic, size: x.z, at: x.t };
+      let pic = null; if (typeof x.pic === 'string' && /^data:image\//.test(x.pic)) { const im = new Image(); im.src = x.pic; await im.decode().then(() => { pic = im; }, () => {}); } return { all: arr(x.a), base: x.b, slots: arr(x.s), sliced: !!x.g, shut: !!x.u, q: x.q ? JSON.parse(x.q) : null, plates: x.p || 1, pic, size: x.z, at: x.t };
     })().catch(e => { M.info.delete(f); console.warn('file info', e); return { err: 'no connection' }; })); return M.info.get(f);
   }
   function ask(f, k) {
@@ -15117,8 +15126,8 @@ window.PF = (() => {
       const have = await getL('have') || {}, by = new Map(M.files.map(f => [f.path, f])), first = Object.values(P.want).map(p => by.get(p)).filter(Boolean), gone = Object.entries(P.want).filter(([, p]) => !by.has(p)), q = [...new Set([...first, ...needed()])]; if (gone.length) await list(Object.fromEntries(gone.map(([k]) => ['want/' + k, null]))); P.all = P.left = q.length; P.ready = false; say();
       for (const f of q) {
         while (here() && (M.making || P.working || M.busy)) await new Promise(r => setTimeout(r, 400)); if (!here()) break; const k = hk(f.path); let x = null;
-        try { const file = await f.h.getFile(), v = file.size + '_' + file.lastModified; if (have[k] !== v) { let i, own = null; try { i = own = await pfInfo(file); const b = await PFZip.read(i.z, 'Metadata/plate_1.png'); i.pic = b ? await createImageBitmap(new Blob([b], { type: 'image/png' })).catch(() => null) : null; } catch (e) { if (/NotReadable|NotFound|Abort|Network/.test((e && e.name) || '')) throw e; i = { err: String(e.message || e).slice(0, 160) }; }
-          x = i.err ? { e: i.err, t: file.lastModified, z: file.size } : { a: i.all, b: i.base, s: i.slots, g: i.sliced ? 1 : null, p: i.plates, t: file.lastModified, z: file.size, pic: i.pic ? (await paint(i.pic, i, null, 320)).toDataURL('image/webp', .75) : null }; if (own && own.pic) own.pic.close(); await list({ ['i/' + k]: x, ['have/' + k]: v, ['want/' + k]: null }); } else if (P.want[k]) await list({ ['want/' + k]: null }); }
+        try { const file = await f.h.getFile(), v = file.size + '_' + file.lastModified + '_2'; if (have[k] !== v) { let i, own = null; try { i = own = await pfInfo(file); const b = await PFZip.read(i.z, 'Metadata/plate_1.png'); i.pic = b ? await createImageBitmap(new Blob([b], { type: 'image/png' })).catch(() => null) : null; } catch (e) { if (/NotReadable|NotFound|Abort|Network/.test((e && e.name) || '')) throw e; i = { err: String(e.message || e).slice(0, 160) }; }
+          x = i.err ? { e: i.err, t: file.lastModified, z: file.size } : { a: i.all, b: i.base, s: i.slots, g: i.sliced ? 1 : null, u: i.shut ? 1 : null, q: i.q ? JSON.stringify(i.q) : null, p: i.plates, t: file.lastModified, z: file.size, pic: i.pic ? (await paint(i.pic, i, null, 320)).toDataURL('image/webp', .75) : null }; if (own && own.pic) own.pic.close(); await list({ ['i/' + k]: x, ['have/' + k]: v, ['want/' + k]: null }); } else if (P.want[k]) await list({ ['want/' + k]: null }); }
         catch (e) { console.warn('for the phone', f.path, e); if (e && !/NotReadable|NotFound|Abort|Network/.test(e.name || '')) throw e; }
         P.left--; if (x || P.left % 25 === 0) say(); if (x) await new Promise(r => setTimeout(r, 25));
       }
@@ -15135,7 +15144,7 @@ window.PF = (() => {
         const g = M.G.get(t.k), vc = { key: t.k, title: t.t, x: g || { parts: [] }, file: null, rows: arr(t.rows).map(r => ({ p: arr(r.p).filter(p => !pfOf(p)), cols: arr(r.w), on: true, f: by.get(r.f), slots: arr(r.c), v: r.v, src: r })).filter(r => r.p.length) }; let err = '', left = [...vc.rows];
         const fresh = await window._fb.get(_node('partFiles/nums')).then(s => s.val()); if (fresh) _pf.nums = fresh;
         for (const r of vc.rows) {
-          try { if (!r.f) throw new Error('This file was moved or renamed. Take it back and pick it again'); const file = await r.f.h.getFile(); if (r.v && r.v !== file.size + '_' + file.lastModified) throw new Error('This file was changed after you looked at it. Take it back and check it again'); M.info.delete(r.f); const c1 = { ...vc, rows: [r] }; assign([c1]); await one(r, r.f, c1.nums[0], c1); M.info.delete(r.f); left = left.filter(y => y !== r); n++; }
+          try { if (!r.f) throw new Error('This file was moved or renamed. Take it back and pick it again'); const file = await r.f.h.getFile(); if (r.v && r.v !== file.size + '_' + file.lastModified) throw new Error('This file was changed after you looked at it. Take it back and check it again'); M.info.delete(r.f); const i0 = await info(r.f); if (!i0.err && r.slots.length && i0.slots.join() !== r.slots.map(s => s.n).join()) throw new Error('This file has more colors than your phone showed. Take it back and check it again'); const c1 = { ...vc, rows: [r] }; assign([c1]); await one(r, r.f, c1.nums[0], c1); M.info.delete(r.f); left = left.filter(y => y !== r); n++; }
           catch (e) { console.warn('from the phone', t.t, e); if (/NotAllowed|QuotaExceeded/.test((e && e.name) || '')) { stop = e.name === 'QuotaExceededError' ? 'The disk is full' : 'Chrome needs your OK for the folder. Press Change and pick it again'; break; } err = String((e && e.message) || "Couldn't make the file").slice(0, 200); }
         }
         if (stop) { await list({ ['todo/' + k + '/who']: null, ['todo/' + k + '/rows']: left.map(r => r.src) }); break; } await list({ ['todo/' + k]: err && left.length ? { k: t.k, t: t.t, at: t.at, rows: left.map(r => r.src), err } : null });
@@ -15229,7 +15238,7 @@ window.PF = (() => {
   function plan(r, i, c) {
     if (r.slots) return; const W = r.cols, S = i.slots.map(n => ({ n, h: i.all[n - 1] })), raw = x => ({ n: x.n, ...near2(x.h), own: true }), keep = x => { const m = mineFor(x.h); return !m || m.h === x.h ? raw(x) : { n: x.n, w: m.w || near2(x.h).w, h: m.h, l: m.l, snap: true }; }, is = (x, w) => far(x.h, color(w).h) < NEAR || (PF_ALSO[w] || []).some(h => far(x.h, h) < 46); M.my = myColors(); r.look = ''; r.was = '';
     const apart = L => L.map((s, k) => s.snap && L.some((t, q) => q !== k && t.h === s.h && S[q].h !== S[k].h) ? raw(S[k]) : s);      // two colors in the file stay two colors
-    if (!W.length) { r.slots = apart(S.map(keep)); r.cut = i.sliced && S.length > 1; return; }
+    const ends = () => { const map = {}; r.slots.forEach(s => { if (i.all[s.n - 1] !== s.h) map[s.n] = s.h; }); r.cut = i.shut ? pfShort(i.q, i.all, i.slots, map) : null; }; if (!W.length) { r.slots = apart(S.map(keep)); ends(); return; }
     const fam = c ? [...new Set(c.x.parts.flatMap(p => p.cols))] : W, fits = x => fam.some(w => is(x, w)), base = S.find(x => x.n === i.base) || S[0], body = fits(base) ? base : S.find(x => fits(x) && far(x.h, '#000000') > 60) || base;
     const put = new Map(), give = (x, w) => put.set(x.n, { n: x.n, ...color(w), ...(x.h === color(w).h ? { own: true } : {}) });
     if (W.length === 1) { give(body, W[0]); if (!put.get(body.n).own) { const h = put.get(body.n).h, twin = S.filter(x => x !== body && far(x.h, h) < 30); if (twin.length) r.look = `Details are ${W[0].toLowerCase()} too`; if (r.f && same(r.f.cols, W) && !is(body, W[0])) r.was = near2(body.h).l; } }
@@ -15239,7 +15248,7 @@ window.PF = (() => {
       else { give(body, W[0]); const rest = new Set(S.filter(x => x !== body)); for (const w of W.slice(1)) { const x = [...rest].find(y => is(y, w)) || [...rest][0]; if (!x) break; rest.delete(x); give(x, w); } r.look = W.length > S.length ? `This file has only ${S.length} color${S.length === 1 ? '' : 's'}` : 'Check the colors'; }
     }
     r.slots = apart(S.map(x => put.get(x.n) || keep(x)));
-    r.cut = i.sliced && S.length > 1;
+    ends();
   }
   async function paint(bmp, i, r, w = 320) {      // the picture in the new colors
     const h = Math.round(bmp.height * w / bmp.width), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, w, h);
@@ -15290,7 +15299,7 @@ window.PF = (() => {
     for (let k = 0; k < c.rows.length; k++) { const r = c.rows[k], f = r.f || c.file; if (!f) continue; const ri = f === main ? i : await info(f); if (ri.wait) { const b = el() && el().querySelector('[data-pf-c="make"]'); if (b) b.disabled = true; c.bad = true; continue; } if (ri.err || !el()) continue; plan(r, ri, c); sw(c, k); }
     for (const a of (el() ? el().querySelectorAll('[data-alt]') : [])) { const ai = await info(c.alts[+a.dataset.alt]); if (ai.pic && a.isConnected) { const p = await paint(ai.pic, ai, null, 160); a.height = p.height; a.getContext('2d').drawImage(p, 0, 0); } }
   }
-  function sw(c, k) { const b = $(cid(c)); if (!b) return; const r = c.rows[k], s = b.querySelector(`[data-sw="${k}"]`), nw = b.querySelector(`[data-new="${k}"]`), n = numbers(c)[k]; if (s && r.slots) s.innerHTML = r.slots.map((x, j) => `<button data-pf-col="${k}|${j}" title="Click to change">${pfDot(x)}${esc(x.l || x.w || x.h)}</button>`).join('') + (r.cut && r.slots.some(x => !x.own) ? '<em>Already sliced. Slice it again in Bambu Studio, so it purges for the new color</em>' : '') + (r.look ? `<em>${esc(r.look)}</em>` : r.was ? `<em>The file was set to ${esc(r.was)}</em>` : ''); if (nw && r.on && (r.f || c.file)) nw.textContent = fileName(M.far ? '' : n, r, r.f || c.file); }
+  function sw(c, k) { const b = $(cid(c)); if (!b) return; const r = c.rows[k], s = b.querySelector(`[data-sw="${k}"]`), nw = b.querySelector(`[data-new="${k}"]`), n = numbers(c)[k]; if (s && r.slots) s.innerHTML = r.slots.map((x, j) => `<button data-pf-col="${k}|${j}" title="Click to change">${pfDot(x)}${esc(x.l || x.w || x.h)}</button>`).join('') + (r.cut ? `<em>Already sliced, and it purges too little for these colors (${Math.round(r.cut[0])}, needs ${Math.round(r.cut[1])}). Colors can mix. Use the file that isn't sliced if you have it</em>` : '') + (r.look ? `<em>${esc(r.look)}</em>` : r.was ? `<em>The file was set to ${esc(r.was)}</em>` : ''); if (nw && r.on && (r.f || c.file)) nw.textContent = fileName(M.far ? '' : n, r, r.f || c.file); }
   // ---- small windows ----
   // a plain name for any color: "Dark Green"
   const NAMED = 'Black 000000,Dark Gray 454545,Gray 808080,Light Gray C8C8C8,White FFFFFF,Red D02424,Dark Red 8F1D22,Maroon 6A1B2E,Crimson AA2244,Pink F080A0,Light Pink F7C6D4,Hot Pink F03C8C,Orange F97A1C,Light Orange FBB26A,Brick Red B5482E,Rust 9D432C,Brown 7A4B2A,Dark Brown 4A2E1C,Light Brown B08458,Tan E0D0A8,Beige F2E6DA,Yellow F5DC30,Light Yellow F8F0A8,Gold DDB050,Olive 84803A,Olive Green 68704A,Dark Olive 3C4226,Green 2EA043,Dark Green 1E5631,Light Green A8DE9A,Lime Green B8D820,Teal 159A98,Dark Teal 0F5558,Light Teal 9ADCD8,Blue 1F6FD0,Dark Blue 12305E,Navy Blue 0A1E4A,Light Blue 8CC4EC,Blue Gray 5B6579,Purple 7C4BB8,Dark Purple 44265E,Light Purple BCA4DC,Magenta D0209A'.split(',').map(x => [x.slice(0, -7), '#' + x.slice(-6)]), colorName = h => NAMED.map(x => [pfPurgeOf.dist(h, x[1]), x[0]]).sort((a, b) => a[0] - b[0])[0][1];
@@ -15315,7 +15324,7 @@ window.PF = (() => {
       m.querySelector('#pf-cq').oninput = e => { const w = e.target.value.toLowerCase().split(/\s+/).filter(Boolean); m.querySelectorAll('[data-grp]').forEach(g => { let n = 0; const t0 = g.querySelector('h4').textContent.toLowerCase(); g.querySelectorAll('[data-name]').forEach(b => { const on = w.every(t => (b.dataset.name + ' ' + t0).includes(t)); b.hidden = !on; n += on; }); g.hidden = !n; }); }; });
   }
   function colorPick(c, k, j) {
-    const r = c.rows[k], s = r.slots[j], set = x => { r.slots[j] = { n: s.n, h: x.h, l: x.l, w: x.w || near2(x.h).w, ...(x.own ? { own: true } : {}) }; r.hand = true; r.look = ''; r.was = ''; sw(c, k); };
+    const r = c.rows[k], s = r.slots[j], set = x => { r.slots[j] = { n: s.n, h: x.h, l: x.l, w: x.w || near2(x.h).w, ...(x.own ? { own: true } : {}) }; r.hand = true; r.look = ''; r.was = ''; r.cut = null; sw(c, k); info(r.f || c.file).then(i => { if (!i.shut || !r.slots) return; const map = {}; r.slots.forEach(s => { if (i.all[s.n - 1] !== s.h) map[s.n] = s.h; }); r.cut = pfShort(i.q, i.all, i.slots, map); sw(c, k); }); };
     choose({ title: r.p[0], note: (r.slots.length > 1 ? `Color ${j + 1} of ${r.slots.length} in this file. ` : '') + `Now ${s.l || s.h}.`, h: s.h, mine: true, edit: () => { if (c.rows[k] && c.rows[k].slots) colorPick(c, k, j); }, keep: async () => { const i = await info(r.f || c.file), h = i.all[s.n - 1]; set({ ...near2(h), h, own: true }); } }, set);
   }
   // my colors: what each color word of a part means, and more that I use. They are used before anything else
@@ -15331,7 +15340,8 @@ window.PF = (() => {
   async function put(dir, name, data) { const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable(); try { await w.write(data); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } const f = await h.getFile(); if (f.size !== data.size) throw new Error('the copy is not complete'); return f; }
   async function one(r, f, n, c) {
         const i = await info(f), out = M.out; if (i.err) throw new Error(i.err); plan(r, i, c); const src = await f.h.getFile(); if (src.size !== i.size || src.lastModified !== i.at) { M.info.delete(f); throw new Error(`${f.name} was just changed. Try again`); }
-        const map = {}; r.slots.forEach(s => { if (i.all[s.n - 1] !== s.h) map[s.n] = s.h; }); const data = Object.keys(map).length ? await pfRecolor(i, map) : src, name = fileName(n, r, f); if (M.made && M.made.has(name) && !M.mine.has(name) && !Object.values(_pf.nums).some(y => y && y.f === name)) throw new Error(`there is already a file called ${name} in ${out.name}`); M.mine.add(name); const got = await put(out, name, data), chk = await pfInfo(got); if (r.slots.some(s => chk.all[s.n - 1] !== s.h) || chk.z.list.length !== i.z.list.length) throw new Error('the copy did not come out right');
+        const map = {}; r.slots.forEach(s => { if (i.all[s.n - 1] !== s.h) map[s.n] = s.h; }); const pics = []; if (i.shut && Object.keys(map).length) for (const x of i.z.list) if (/^Metadata\/plate_(no_light_)?\d+(_small)?\.png$/i.test(x.name)) { try { const b = await createImageBitmap(new Blob([await PFZip.read(i.z, x)], { type: 'image/png' })), cv = await paint(b, i, r, b.width), o = await new Promise(ok => cv.toBlob(ok, 'image/png')); b.close(); if (o) pics.push([x.name, new Uint8Array(await o.arrayBuffer())]); } catch (e) { console.warn('picture in the file', x.name, e); } }
+        const data = Object.keys(map).length ? await pfRecolor(i, map, pics) : src, name = fileName(n, r, f); if (M.made && M.made.has(name) && !M.mine.has(name) && !Object.values(_pf.nums).some(y => y && y.f === name)) throw new Error(`there is already a file called ${name} in ${out.name}`); M.mine.add(name); const got = await put(out, name, data), chk = await pfInfo(got); if (r.slots.some(s => chk.all[s.n - 1] !== s.h) || chk.z.list.length !== i.z.list.length) throw new Error('the copy did not come out right');
         let pic = null; if (i.pic) { const cv = await paint(i.pic, i, r, 240); pic = cv.toDataURL('image/webp', .8); } const at = Date.now(); if (pic) await window._fb.set(_node('partPics/n' + n), pic);
         const x = { n: n, p: r.p, c: r.slots.map(s => ({ h: s.h, l: s.l || '', w: s.w || '' })), f: name, s: f.path, pic: pic ? at : 0, at: new Date(at).toISOString() }; await path({ ['nums/n' + n]: x }); _pf.nums = { ..._pf.nums, ['n' + n]: x }; r.p.forEach(p => _pf.by.set(p, x)); if (M.made) M.made.add(name);
   }
