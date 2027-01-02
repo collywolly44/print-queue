@@ -5591,6 +5591,10 @@ body.mode-mobile.is-collin .nav-item[data-view="files"] { display: flex; }
 /* ---------- v1.260: my colors ---------- */
 .pf-mcs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; } .pf-mc { display: flex; gap: 6px; min-width: 0; } .pf-mc > [data-mc] { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--ink); padding: 10px 12px; font: inherit; cursor: pointer; } .pf-mc > [data-mc]:hover { border-color: var(--blue); } .pf-mc .pf-dot { width: 24px; height: 24px; } .pf-mc span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .pf-mc b { display: block; font-size: 14.5px; } .pf-mc small { display: block; color: var(--ink-dim); font-size: 12.5px; margin-top: 2px; } .pf-mc i { font-style: normal; font-size: 13px; font-weight: 600; color: var(--blue); } .pf-mx { width: 38px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink-dim); cursor: pointer; }
 @media (max-width: 760px) { .pf-mcs { grid-template-columns: 1fr; } .pf-mc > [data-mc] { min-height: 52px; } }
+/* ---------- v1.262: a file that waits for a tap ---------- */
+#mj-ready { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2147483000; display: flex; align-items: center; gap: 14px; width: min(520px, calc(100vw - 24px)); box-sizing: border-box; background: var(--panel); color: var(--ink); border: 2px solid var(--amber); border-radius: 14px; padding: 13px 14px 13px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.55); } #mj-ready > div { flex: 1; min-width: 0; } #mj-ready b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; } #mj-ready small { color: var(--ink-dim); font-size: 13px; } #mj-ready .btn { min-height: 42px; padding: 0 20px; } #mj-ready .mj-rx { background: none; border: 0; color: var(--ink-dim); font-size: 16px; padding: 8px; cursor: pointer; }
+/* ---------- v1.263: more than one folder ---------- */
+.pf-dirs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0 12px; } .pf-dirs span { display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 8px 13px; } .pf-dirs b { color: var(--ink); overflow-wrap: anywhere; } .pf-dirs .shut { border-style: dashed; } .pf-dirs .shut b { color: var(--ink-dim); }
 </style>
 </head>
 <body>
@@ -7203,7 +7207,7 @@ function _localRawSet(json) {
 // Build/schema version. BUMP THIS whenever sync logic or the data shape changes.
 // A device running an OLD build is blocked from writing to the cloud (it could
 // overwrite newer data with old-format/old-logic writes) and is told to refresh.
-const APP_BUILD = 261;
+const APP_BUILD = 263;
 const MAX_SNAPSHOTS = 1;   // was 5 — snapshots were the main localStorage hog
 // Target ages for the 5 retained snapshots: ~20 min, 2 h, 8 h, 24 h, 72 h.
 const SNAPSHOT_TIERS_MS = [20 * 60 * 1000, 2 * 3600 * 1000, 8 * 3600 * 1000, 24 * 3600 * 1000, 72 * 3600 * 1000];
@@ -15054,7 +15058,7 @@ async function pfRecolor(inf, map, pics) {
 }
 
 window.PF = (() => {
-  const $ = id => document.getElementById(id), esc = escapeHtml, M = { dir: null, name: '', out: null, mine: new Set(), files: [], cards: [], tab: 'good', q: '', shown: 12, info: new Map(), busy: '', skip: new Set() };
+  const $ = id => document.getElementById(id), esc = escapeHtml, M = { dir: null, name: '', more: [], oldMore: [], out: null, mine: new Set(), files: [], cards: [], tab: 'good', q: '', shown: 12, info: new Map(), busy: '', skip: new Set() };
   const can = () => document.body.classList.contains('is-collin'), path = (p, v) => window._fb.dbMod.update(_node('partFiles'), p);
   // ---- v1.259: on the phone, without the files ----
   // The PC that has the folder open puts in workspace2/partList: names (all paths), meta, and for the files it needs i/{key} = a small
@@ -15175,9 +15179,25 @@ window.PF = (() => {
   const keep = async (h, k = 'dir') => { const d = await idb(); if (d) try { d.transaction('h', 'readwrite').objectStore('h').put(h, k); } catch {} }, kept = async (k = 'dir') => { const d = await idb(); if (!d) return null; return new Promise(ok => { const r = d.transaction('h').objectStore('h').get(k); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); };
   // two folders: where the files are (only read, never written), and where the numbered copies go
   async function pick(old) {
-    try { let h = old || null; if (h && (await h.requestPermission({ mode: 'read' })) !== 'granted') return; if (!h) h = await window.showDirectoryPicker({ id: 'pf3mf', mode: 'read' }); if (M.out && await same2(h, M.out)) { toast('That is where the numbered files go. Pick the folder with your originals', 'error'); return; } M.dir = h; M.name = h.name; M.old = null; if (!old) keep(h); await scan(); }
+    try { let h = old || null; if (h && (await h.requestPermission({ mode: 'read' })) !== 'granted') return; if (!h) h = await window.showDirectoryPicker({ id: 'pf3mf', mode: 'read' }); if (M.out && await same2(h, M.out)) { toast('That is where the numbered files go. Pick the folder with your originals', 'error'); return; } M.dir = h; M.name = h.name; M.old = null; if (!old) keep(h); await openMore(!!old); await scan(); }
     catch (e) { if (e && e.name !== 'AbortError') { console.warn('pick folder', e); toast("Couldn't open that folder", 'error'); } }
   }
+  // v1.263: more folders next to the first one. Their files get the folder's name in front, in brackets, so nothing of the first folder changes
+  const within = async (a, b) => { try { return !!(a && a.resolve && await a.resolve(b)); } catch { return false; } }, keepMore = () => keep([...M.more, ...M.oldMore], 'more');
+  async function openMore(ask) {
+    if (!M.more.length && !M.oldMore.length) M.oldMore = (await kept('more')) || []; const wait = [];
+    for (const h of M.oldMore) { let ok = false; try { ok = !h.queryPermission || (await h.queryPermission({ mode: 'read' })) === 'granted' || (ask && (await h.requestPermission({ mode: 'read' })) === 'granted'); } catch {} (ok ? M.more : wait).push(h); } M.oldMore = wait;
+    const both = []; for (const h of M.more) if (await same2(h, M.dir) || await within(M.dir, h)) both.push(h); if (both.length) { M.more = M.more.filter(h => !both.includes(h)); keepMore(); }      // it is part of the first folder now
+  }
+  async function addMore() {
+    try {
+      const h = await window.showDirectoryPicker({ id: 'pf3mfmore', mode: 'read' }), all = [M.dir, ...M.more]; if (M.out && await same2(h, M.out)) { toast('That is where the numbered files go. Pick a folder with originals', 'error'); return; }
+      for (const x of all) { if (await same2(x, h) || await within(x, h)) { toast(`${h.name} is already included, it's in ${x.name}`, 'error'); return; } if (await within(h, x)) { toast(x === M.dir ? `${h.name} has ${x.name} inside it. Use Change to switch to ${h.name}` : `${h.name} has ${x.name} inside it. Remove ${x.name} first`, 'error'); return; } }
+      M.more.push(h); keepMore(); await scan(); toast(`${h.name} added`);
+    } catch (e) { if (e && e.name !== 'AbortError') { console.warn('add folder', e); toast("Couldn't open that folder", 'error'); } }
+  }
+  const foldersHTML = () => `<div class="pf-dirs"><span><b>${esc(M.name)}</b><button class="pf-link" data-pf="pick">Change</button></span>${M.more.map((h, i) => `<span><b>${esc(h.name)}</b><button class="pf-link" data-pf-less="${i}">Remove</button></span>`).join('')}${M.oldMore.map((h, i) => `<span class="shut"><b>${esc(h.name)}</b><button class="pf-link" data-pf="openmore">Open</button><button class="pf-link" data-pf-drop="${i}">Remove</button></span>`).join('')}<button class="btn" data-pf="addmore">Add another folder</button></div>`;
+  const roots = () => { const seen = new Map(); return [{ h: M.dir, pre: [] }, ...M.more.map(h => { const n = (seen.get(h.name) || 0) + 1; seen.set(h.name, n); return { h, pre: [`[${h.name}${n > 1 ? ' ' + n : ''}]`] }; })]; };
   const same2 = async (a, b) => { try { return a === b || !!(a.isSameEntry && await a.isSameEntry(b)); } catch { return false; } };
   async function pickOut(old) {
     try {
@@ -15189,9 +15209,9 @@ window.PF = (() => {
   const inside = async () => { try { return M.out && M.dir && M.dir.resolve ? await M.dir.resolve(M.out) : null; } catch { return null; } };      // the output folder sits inside the other one: don't count its files
   async function look() { M.made = null; if (!M.out) return; const o = new Set(); try { for await (const [x, y] of M.out.entries()) if (y.kind === 'file') o.add(x); M.made = o; } catch (e) { console.warn('output folder', e); } }
   async function scan() {
-    M.far = false; M.files = []; M.info.clear(); const skip = ((M.inside = await inside()) || []).join('\\'); await look(); M.busy = 'Looking for 3MF files…'; draw(); let n = 0, tick = 0;
+    M.far = false; M.files = []; M.info.clear(); let skip = ''; M.inside = await inside(); await look(); M.busy = 'Looking for 3MF files…'; draw(); let n = 0, tick = 0;
     M.bad = 0; const walk = async (d, p, depth) => { try { for await (const [name, h] of d.entries()) { if (h.kind === 'directory') { if (skip && [...p, name].join('\\') === skip) continue; if (depth < 25) await walk(h, [...p, name], depth + 1); } else if (/\.3mf$/i.test(name) && !name.startsWith('.')) { const base = name.replace(/(\.gcode)?\.3mf$/i, ''); M.files.push({ i: n++, h, name, base, ext: name.slice(base.length), dir: p, path: [...p, name].join('\\'), old: /(^|\\)(old|archive|archived|backup|backups|trash|deleted|old files|old versions?)(\\|$)/i.test(p.join('\\')), tok: [...new Set(tokens(base))], up: [...new Set(p.flatMap(x => tokens(x)))], cols: pfColorsOf(base) }); if (Date.now() - tick > 300) { tick = Date.now(); M.busy = `Found ${n.toLocaleString()} 3MF files…`; draw(); await new Promise(r => setTimeout(r)); } } } } catch (e) { M.bad++; console.warn('folder not read', p.join('\\'), e); if (!depth) throw e; } };
-    try { await walk(M.dir, [], 0); } catch (e) { console.warn('scan', e); toast("Couldn't read all of the folder", 'error'); } M.busy = 'Matching names…'; draw(); await new Promise(r => setTimeout(r, 30)); match(); M.busy = ''; draw(); work().then(prep);
+    for (const r of roots()) { let io = null; try { io = M.out && r.h.resolve ? await r.h.resolve(M.out) : null; } catch {} skip = io && io.length ? [...r.pre, ...io].join('\\') : ''; try { await walk(r.h, r.pre, 0); } catch (e) { console.warn('scan', e); toast(r.pre.length ? `Couldn't read ${r.h.name}` : "Couldn't read all of the folder", 'error'); } } M.busy = 'Matching names…'; draw(); await new Promise(r => setTimeout(r, 30)); match(); M.busy = ''; draw(); work().then(prep);
   }
   // ---- matching ----
   const near = (a, b) => { if (Math.abs(a.length - b.length) > 2 || Math.min(a.length, b.length) < 5) return false; const m = Math.min(a.length, b.length) >= 8 ? 2 : 1; let r = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const q = [i]; let lo = i; for (let j = 1; j <= b.length; j++) { q[j] = Math.min(r[j] + 1, q[j - 1] + 1, r[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); lo = Math.min(lo, q[j]); } if (lo > m) return false; r = q; } return r[b.length] <= m; };
@@ -15265,7 +15285,7 @@ window.PF = (() => {
     count(); const n = M.n, all = M.cards.length, un = M.files.filter(f => !used(f)), q = M.q.toLowerCase().trim(), left = [];
     let list = M.tab === 'files' ? [] : M.cards.filter(c => (c.hold && c.rows.length ? c.hold === M.tab : kind(c) === M.tab) && (!q || (c.title + ' ' + c.x.parts.map(p => p.p + ' ' + ((pfOf(p.p) || {}).n || '')).join(' ') + ' ' + (c.file ? c.file.path : '')).toLowerCase().includes(q))); if (M.tab !== 'done') list.sort((a, b) => b.x.parts.length - a.x.parts.length || a.title.localeCompare(b.title)); else list.sort((a, b) => String((pfOf(a.x.parts[0].p) || {}).n).localeCompare(String((pfOf(b.x.parts[0].p) || {}).n)));
     const lost = Object.values(_pf.nums).filter(x => x && !x.off && Object.values(x.p || {}).some(p => !nParts.has(p)));
-    const head = M.far ? farHead(n, all, nd, nParts.size, un) : `<div class="pf-sub">${M.files.length.toLocaleString()} 3MF files in <b>${esc(M.name)}</b>, everything else is ignored.${M.bad ? ` ${M.bad} folder${M.bad === 1 ? '' : 's'} couldn't be opened.` : ''} Your originals are never changed. <button class="pf-link" data-pf="pick">Change</button><br>New files go into <b>${esc(M.out.name)}</b> <button class="pf-link" data-pf="out">Change</button></div><div class="pf-sub pf-tools"><button class="pf-link" data-pf="rescan">Look again</button> <button class="pf-link" data-pf="colors">My colors</button> <span id="pf-prep">${prepText()}</span></div>${waitNote()}
+    const head = M.far ? farHead(n, all, nd, nParts.size, un) : `<div class="pf-sub">${M.files.length.toLocaleString()} 3MF files${M.more.length ? ` in ${M.more.length + 1} folders` : ` in <b>${esc(M.name)}</b>`}, everything else is ignored.${M.bad ? ` ${M.bad} folder${M.bad === 1 ? '' : 's'} couldn't be opened.` : ''} Your originals are never changed.</div>${foldersHTML()}<div class="pf-sub">New files go into <b>${esc(M.out.name)}</b> <button class="pf-link" data-pf="out">Change</button></div><div class="pf-sub pf-tools"><button class="pf-link" data-pf="rescan">Look again</button> <button class="pf-link" data-pf="colors">My colors</button> <span id="pf-prep">${prepText()}</span></div>${waitNote()}
       <div class="pf-prog"><span><b>${n.done}</b> of ${all} shapes done</span><span>${nd.toLocaleString()} of ${nParts.size.toLocaleString()} parts have a number</span></div><div class="pf-bar"><i style="width:${all ? n.done / all * 100 : 0}%"></i></div>
       <div class="pf-tabs">${['good', 'sure', 'none', 'skip', 'wait', 'done'].filter(k => k !== 'skip' && k !== 'wait' || n[k] || M.tab === k).map(k => `<button data-pf-tab="${k}" class="${M.tab === k ? 'on' : ''}">${LAB[k]} <b>${n[k]}</b></button>`).join('')}<button data-pf-tab="files" class="${M.tab === 'files' ? 'on' : ''}">Files not used <b>${un.length.toLocaleString()}</b></button><input id="pf-q" class="search" placeholder="Search a part, file or number" value="${escapeAttr(M.q)}"></div>`;
     let body = M.tab === 'wait' ? waitHTML() : ''; if (M.tab === 'wait') list = []; else if (lost.length && M.tab === 'done') body += `<div class="pf-card warn"><div class="pf-b"><h3>${lost.length} number${lost.length === 1 ? '' : 's'} without a part</h3><p class="pf-note">These parts were renamed or removed in Products. Pick the part each number belongs to now.</p>${lost.map(x => `<div class="pf-r"><b class="pf-num">${esc(x.n)}</b><span class="pf-app">${esc(Object.values(x.p || {}).filter(p => !nParts.has(p)).join(', '))}</span><button class="btn btn-sm" data-pf-lost="${escapeAttr(x.n)}">Pick the part</button></div>`).join('')}</div></div>`;
@@ -15366,7 +15386,7 @@ window.PF = (() => {
   }
   function click(e) {
     const b = e.target.closest('button'); if (!b || !can()) return; const D = b.dataset, el = b.closest('.pf-card'), c = el && el.id ? M.cards[+el.id.slice(3)] : null;
-    if (D.pf === 'pick') pick(); else if (D.pf === 'again') { const o = M.old, q = M.oldOut; if (q && !M.out) pickOut(q).then(() => pick(o)); else pick(o); } else if (D.pf === 'out') pickOut(); else if (D.pf === 'againout') pickOut(M.oldOut); else if (D.pf === 'rescan') M.far ? farLoad() : scan(); else if (D.pf === 'far') { M.far = true; farLoad(); } else if (D.pf === 'near') { M.far = false; M.files = []; M.cards = []; M.info.clear(); draw(); } else if (D.pfBack) back(D.pfBack); else if (D.pf === 'colors') colorsWin(); else if (D.pf === 'more') { M.shown += 12; draw(); } else if (D.pfTab) { M.cards.forEach(x => { x.hold = ''; }); M.tab = D.pfTab; M.shown = D.pfTab === 'sure' ? 6 : 12; draw(); } else if (D.pfUndo) undo(D.pfUndo);
+    if (D.pf === 'pick') pick(); else if (D.pf === 'again') { const o = M.old, q = M.oldOut; if (q && !M.out) pickOut(q).then(() => pick(o)); else pick(o); } else if (D.pf === 'out') pickOut(); else if (D.pf === 'againout') pickOut(M.oldOut); else if (D.pf === 'addmore') addMore(); else if (D.pf === 'openmore') openMore(true).then(() => scan()); else if (D.pfLess) { M.more.splice(+D.pfLess, 1); keepMore(); scan(); } else if (D.pfDrop) { M.oldMore.splice(+D.pfDrop, 1); keepMore(); draw(); } else if (D.pf === 'rescan') M.far ? farLoad() : scan(); else if (D.pf === 'far') { M.far = true; farLoad(); } else if (D.pf === 'near') { M.far = false; M.files = []; M.cards = []; M.info.clear(); draw(); } else if (D.pfBack) back(D.pfBack); else if (D.pf === 'colors') colorsWin(); else if (D.pf === 'more') { M.shown += 12; draw(); } else if (D.pfTab) { M.cards.forEach(x => { x.hold = ''; }); M.tab = D.pfTab; M.shown = D.pfTab === 'sure' ? 6 : 12; draw(); } else if (D.pfUndo) undo(D.pfUndo);
     else if (D.pfLost) { const x = _pf.nums['n' + D.pfLost], all = parts(); partPick(`Which part is ${x.n} now?`, [...all.keys()].filter(p => !pfOf(p)).map(p => ({ t: p })), async o => { const p = Object.values(x.p).map(q => all.has(q) ? q : null).filter(Boolean); try { await path({ ['nums/n' + x.n + '/p']: [...p, o.t] }); toast('Saved'); } catch { toast("Couldn't save", 'error'); } }); }
     else if (c && !c.busy) {
       if (D.pfOn != null) { const r = c.rows[+D.pfOn]; r.on = !r.on; draw(); } else if (D.pfAlt != null) { c.dated = true; c.file = c.alts[+D.pfAlt]; c.rows.forEach(r => { r.slots = null; r.f = null; }); draw(); } else if (D.pfCol) { const [k, j] = D.pfCol.split('|').map(Number); colorPick(c, k, j); }
@@ -23453,13 +23473,24 @@ Rewrite it so it reads clearly:
         } catch (e) { console.warn('modeler remove', e); toast(mjErr(e)); }
       });
     }
+    // Chrome lets a page save one file by itself after a tap. A second one without a new tap is blocked, and can stay blocked until the
+    // page is opened again. So the next one waits in a small bar, and its Save button is the tap it needs.
+    const mjSv = { tap: 0, last: 0, wait: [] }; ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => { mjSv.tap = Date.now(); }, true));
+    function mjSave(f) {
+      if (mjSv.tap <= mjSv.last) { mjSv.wait.push(f); mjSaveBar(); return; } mjSv.last = Date.now();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(f.b); a.download = f.n; a.style.display = 'none'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 20000);
+    }
+    function mjSaveBar() {
+      let el = document.getElementById('mj-ready'); const w = mjSv.wait; if (!w.length) { if (el) el.remove(); return; }
+      if (!el) { el = document.createElement('div'); el.id = 'mj-ready'; el.setAttribute('role', 'status'); document.body.appendChild(el); el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.save != null) { const f = mjSv.wait.shift(); mjSv.last = 0; if (f) mjSave(f); } else mjSv.wait = []; mjSaveBar(); }); }
+      el.innerHTML = `<div><b>${esc(w[0].n)}</b><small>${w.length > 1 ? `Ready to save, and ${w.length - 1} more` : 'Ready to save'}</small></div><button type="button" class="btn btn-primary" data-save>Save</button><button type="button" class="mj-rx" data-x aria-label="Close">✕</button>`;
+    }
     async function mjDownload(meta, btn) {
       if (!meta.id) { const a = mjAskReady(meta); if (!a) { mjWantFile(meta); return; } const key = mjFKey(meta); await mjDownload(a.meta, btn); if (btn.dataset.ok) { delete btn.dataset.ok; window._fb.set(mjRef('fetch/' + key + '/got'), Date.now()).catch(() => {}); } mjDrawDl(); return; }
       const old = btn.textContent; btn.disabled = true; btn.dataset.busy = '1';
       try {
         const buf = await mjGet(meta, p => { btn.textContent = `Downloading ${Math.round(p * 100)}%`; });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: MJ_MIME[mjExt(meta.n)] || 'application/octet-stream' })); a.download = meta.n; a.style.display = 'none';
-        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); btn.dataset.ok = '1';
+        mjSave({ n: meta.n, b: new Blob([buf], { type: MJ_MIME[mjExt(meta.n)] || 'application/octet-stream' }) }); btn.dataset.ok = '1';
       } catch (e) { console.warn('modeler download', e); toast("Couldn't download it — check the connection."); }
       btn.textContent = old; btn.disabled = false; delete btn.dataset.busy;
     }
